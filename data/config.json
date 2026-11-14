@@ -1,0 +1,12 @@
+{
+  "currency": "$",
+  "value": {
+    "laborCostPerTicket": 13.0,
+    "aiCostPerTicket": 0.9,
+    "minutesPerTicket": 5,
+    "source": "Gorgias ROI calculator defaults: $52,000/yr per agent, 2,000 tickets/mo for 6 agents, $0.90 per automated interaction. Your assumptions, editable on screen. 5 minutes per ticket is our own assumption."
+  },
+  "readyThreshold": 0.9,
+  "firstBatch": 5,
+  "model": "set MODEL in Netlify (default claude-haiku-5-5)"
+}

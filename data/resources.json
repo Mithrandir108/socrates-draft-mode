@@ -1,0 +1,8 @@
+[
+  { "id": "r1", "showAt": "tone", "title": "Gorgias Academy", "why": "Short lessons to set up your agent your way, at your own pace.", "cta": "Open the Academy", "url": "https://www.gorgias.com/customer-resources/academy" },
+  { "id": "r2", "showAt": "handover", "title": "Automation Power Kit", "why": "Your first topic runs on its own. This guide shows how to hand over the next ones.", "cta": "Get the guide", "url": "https://www.gorgias.com/ebook/automation-power-kit" },
+  { "id": "r3", "showAt": "drafts", "title": "Introducing Helpdesk 2.0", "why": "See how your team handles the tickets your agent leaves to you.", "cta": "Read the article", "url": "https://www.gorgias.com/blog/introducing-helpdesk-2-0" },
+  { "id": "r4", "showAt": "library", "title": "Playbooks", "why": "Ready-made plays for the most common support situations.", "cta": "Browse playbooks", "url": "https://www.gorgias.com/playbooks" },
+  { "id": "r5", "showAt": "library", "title": "Ebooks", "why": "Deeper guides on support, automation and growth.", "cta": "Browse ebooks", "url": "https://www.gorgias.com/ebooks" },
+  { "id": "r6", "showAt": "library", "title": "Blog", "why": "What other merchants are doing, week by week.", "cta": "Read the blog", "url": "https://www.gorgias.com/blog" }
+]

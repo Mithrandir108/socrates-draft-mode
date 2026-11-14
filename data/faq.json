@@ -1,0 +1,12 @@
+[
+  { "id": "f1", "q": "How do your socks fit?", "a": "True to size. Between two sizes, take the larger one. Size guide: S (US 5 to 7), M (8 to 10), L (11 to 13)." },
+  { "id": "f2", "q": "How do I wash merino socks?", "a": "Machine wash cold, inside out. Lay flat to dry. No bleach, no tumble dryer." },
+  { "id": "f3", "q": "What are the socks made of?", "a": "70% merino wool, 27% nylon, 3% elastane. The merino is fine and soft, made for sensitive skin." },
+  { "id": "f4", "q": "Do you ship outside the US?", "a": "Yes, to Canada and the UK. International delivery takes 7 to 12 business days. Duties are paid by the customer." },
+  { "id": "f5", "q": "Can I change my delivery address?", "a": "Yes, until the order ships. Reply with the new address and the order number." },
+  { "id": "f6", "q": "What is the difference between Light Hiker and Cushion Crew?", "a": "Light Hiker is thinner and breathes more, for warm days and trail runners. Cushion Crew has more padding under the foot, for long hikes and boots." },
+  { "id": "f7", "q": "How does the lifetime guarantee work?", "a": "If a pair gets a hole, send a photo. We send a new pair for free. No receipt needed." },
+  { "id": "f8", "q": "Do you offer gift wrapping?", "a": "Yes, for $4 per order. Add a gift note at checkout." },
+  { "id": "f9", "q": "How do exchanges work?", "a": "Exchanges are free within 30 days for unworn pairs. Send the pair back; the new one ships when it arrives." },
+  { "id": "f10", "q": "Where are your socks made?", "a": "Knitted in North Carolina, USA, with merino from New Zealand." }
+]

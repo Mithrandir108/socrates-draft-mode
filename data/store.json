@@ -1,0 +1,82 @@
+{
+  "name": "Trailbound Socks",
+  "url": "trailboundsocks.com",
+  "owner": "Maya",
+  "sells": "Merino wool hiking socks",
+  "yearlySales": "$600,000",
+  "policies": {
+    "shipping": "US orders ship within 1 business day. Standard delivery takes 3 to 5 business days. Free shipping over $50.",
+    "returns": "Returns within 30 days, unworn only. Exchanges are free. Refunds go back to the original payment within 5 business days.",
+    "discounts": "One code per order. Codes cannot be added after the order is placed. WELCOME10 gives 10% off a first order. No bulk discounts.",
+    "cancellation": "Orders can be cancelled until they ship. After shipping, the customer uses a return.",
+    "guarantee": "Lifetime guarantee against holes: the customer sends a photo, we send a new pair for free."
+  },
+  "orders": {
+    "#1041": {
+      "status": "In transit",
+      "carrier": "UPS",
+      "tracking": "1Z84A0E20391",
+      "eta": "Nov 17"
+    },
+    "#1043": {
+      "status": "Delivered",
+      "carrier": "USPS",
+      "tracking": "9400111202555842",
+      "deliveredOn": "Nov 12",
+      "note": "Left at front door"
+    },
+    "#1045": {
+      "status": "Not shipped yet",
+      "placedOn": "Nov 13",
+      "shipsBy": "Nov 14"
+    },
+    "#1047": {
+      "status": "In transit",
+      "carrier": "UPS",
+      "tracking": "1Z84A0E20417",
+      "eta": "Nov 16"
+    },
+    "#1049": {
+      "status": "In transit, delayed",
+      "carrier": "USPS",
+      "tracking": "9400111202555977",
+      "eta": "Nov 19"
+    },
+    "#1032": {
+      "status": "Delivered",
+      "items": "Cushion Crew, size M, Slate",
+      "deliveredOn": "Nov 2"
+    },
+    "#1028": {
+      "status": "Refunded",
+      "refundedOn": "Nov 11",
+      "amount": "$42.00"
+    },
+    "#1024": {
+      "status": "Delivered",
+      "items": "Light Hiker, size L",
+      "deliveredOn": "Oct 9"
+    },
+    "#1036": {
+      "status": "Delivered",
+      "items": "Light Hiker, size S, Moss",
+      "deliveredOn": "Nov 6"
+    },
+    "#1050": {
+      "status": "Not shipped yet",
+      "placedOn": "Nov 13",
+      "total": "$54.00",
+      "codeUsed": "none"
+    },
+    "#1051": {
+      "status": "Not shipped yet",
+      "placedOn": "Nov 14"
+    },
+    "#1052": {
+      "status": "Delivered",
+      "items": "Cushion Crew x2",
+      "deliveredOn": "Nov 8",
+      "total": "$48.00"
+    }
+  }
+}
