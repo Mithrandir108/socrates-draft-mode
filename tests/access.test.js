@@ -40,3 +40,14 @@ test("ACCESS_CODE alone still works", () => {
   assert.deepStrictEqual(ask("trailbound"), { ok: true, visitor: "guest" });
   assert.strictEqual(ask("Eastward").ok, false);
 });
+
+test("control route lists names and counts, never codes", async () => {
+  const { handler } = require("../netlify/functions/access");
+  process.env.ACCESS_CODES = "florian:Eastward;maxime:Maxime.Pruvost";
+  process.env.ACCESS_CODE = "trailbound";
+  delete process.env.ANTHROPIC_API_KEY;
+  const r = await handler({ httpMethod: "GET", queryStringParameters: { check: "1" } });
+  assert.deepStrictEqual(JSON.parse(r.body), { count: 3, names: ["florian", "maxime", "guest (ACCESS_CODE)"], hasKey: false });
+  for (const secret of ["Eastward", "Maxime.Pruvost", "trailbound"]) assert.ok(!r.body.includes(secret));
+  assert.strictEqual((await handler({ httpMethod: "GET", queryStringParameters: {} })).statusCode, 404);
+});
