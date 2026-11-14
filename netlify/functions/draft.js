@@ -31,9 +31,16 @@ const fail = (statusCode, reason, detail, ticketId) => {
   return json(statusCode, { error: reason, reason, detail });
 };
 
-const parse = (text) => {
-  try { return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); }
-  catch { return null; }
+// Tolerant backup reader for a JSON answer written as text: removes ``` fences, keeps the outer { },
+// tries again without trailing commas and with straight quotes.
+const parse = (text = "") => {
+  const s = String(text).replace(/```(?:json)?/gi, "");
+  const body = s.slice(s.indexOf("{"), s.lastIndexOf("}") + 1);
+  if (!body) return null;
+  for (const t of [body, body.replace(/,\s*([}\]])/g, "$1").replace(/[\u201C\u201D]/g, '"')]) {
+    try { return JSON.parse(t); } catch {}
+  }
+  return null;
 };
 
 // ---------- Guardrails ----------
@@ -68,6 +75,21 @@ const TOOLS = [
     name: "search_knowledge",
     description: "Search the store's FAQ by keywords. Returns the 3 best matching questions and answers.",
     input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+  },
+  {
+    name: "submit_draft",
+    description: "Give your final answer for this ticket. Call it exactly once, when you are done.",
+    input_schema: {
+      type: "object",
+      properties: {
+        plan: { type: "array", items: { type: "string" }, description: "2 to 4 short steps in plain words, e.g. Checked order #1041" },
+        reply: { type: "string", description: "The reply to the customer, signed by the owner" },
+        confidence: { type: "string", enum: ["high", "medium", "low"] },
+        needs_owner: { type: "boolean" },
+        why: { type: "string", description: "One short sentence in plain words" },
+      },
+      required: ["plan", "reply", "confidence", "needs_owner", "why"],
+    },
   },
   {
     name: "send_reply",
@@ -178,13 +200,12 @@ function draftSystem(rules) {
     "",
     "HOW TO WORK",
     "- First, in ONE turn, call every lookup you need (order, policy, FAQ) together with send_reply for this ticket.",
-    "- Then answer with the JSON below. Do not make more calls than needed.",
+    "- Then give your final answer by calling submit_draft. Do not make more calls than needed.",
     "",
     "The owner's rules come first:",
     ruleList,
     "",
-    "Final answer: return only JSON, no other text:",
-    '{"plan": ["2 to 4 short steps in plain words, e.g. Checked order #1041"], "reply": "...", "confidence": "high" | "medium" | "low", "needs_owner": true | false, "why": "one short sentence in plain words", "tools_used": ["names"]}',
+    "Final answer: call submit_draft (plan, reply, confidence, needs_owner, why). No text answer.",
     "In plan and why, write for a shop owner: never mention tools, systems or technical words.",
   ].join("\n");
 }
@@ -197,17 +218,32 @@ async function draftReply(ticket, rules, deadline) {
   const system = draftSystem(rules);
   const steps = [];
   const used = [];
-  let final = "";
+  let out = null;
+  let lastText = "";
   const start = Date.now();
+  const SUBMIT = { type: "tool", name: "submit_draft" };
 
-  for (let turn = 1; turn <= MAX_TURNS; turn++) {
+  for (let turn = 1; turn <= MAX_TURNS && !out; turn++) {
     // Another lookup round only if there is still time for it AND for the final answer.
+    // On the last round, the agent MUST answer through submit_draft (no free text).
     const elapsed = Date.now() - start;
     const perCall = turn > 1 ? elapsed / (turn - 1) : 0;
     const last = turn === MAX_TURNS || (turn > 1 && deadline - Date.now() < 2 * perCall + 500);
-    const data = await callClaude({ system, tools: TOOLS, tool_choice: last ? { type: "none" } : { type: "auto" }, messages }, deadline);
+    const data = await callClaude({ system, tools: TOOLS, tool_choice: last ? SUBMIT : { type: "auto" }, messages }, deadline);
     const calls = (data.content || []).filter((c) => c.type === "tool_use");
-    if (data.stop_reason !== "tool_use" || !calls.length || last) { final = textOf(data); break; }
+
+    const submit = calls.find((c) => c.name === "submit_draft");
+    if (submit) { out = submit.input; break; }
+
+    if (!calls.length) {
+      // Text instead of the form: read it if we can, otherwise ask once more, with submit_draft imposed.
+      lastText = textOf(data);
+      out = parse(lastText);
+      if (out || last) break;
+      messages.push({ role: "assistant", content: data.content.length ? data.content : [{ type: "text", text: "(empty)" }] });
+      messages.push({ role: "user", content: "Now give your final answer by calling submit_draft." });
+      continue;
+    }
 
     messages.push({ role: "assistant", content: data.content });
     messages.push({
@@ -221,9 +257,10 @@ async function draftReply(ticket, rules, deadline) {
     });
   }
 
-  const out = parse(final);
-  if (!out || !out.reply) {
-    const err = new Error("unreadable answer: " + final.slice(0, 200));
+  if (out && typeof out.plan === "string") out.plan = out.plan.split(/\n|;/).map((p) => p.trim()).filter(Boolean);
+  if (out && typeof out.needs_owner === "string") out.needs_owner = out.needs_owner.toLowerCase() === "true";
+  if (!out || typeof out.reply !== "string" || !out.reply.trim()) {
+    const err = new Error("unreadable answer: " + (lastText || JSON.stringify(out) || "").slice(0, 200));
     err.reason = "parse";
     throw err;
   }
