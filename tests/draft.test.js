@@ -78,3 +78,83 @@ test("the trap stays Needs you, whatever the form says", async () => {
   assert.strictEqual(r.body.needs_owner, true);
   assert.strictEqual(r.body.confidence, "low");
 });
+
+test("stability: temperature 0 on writing calls when the model accepts it", async () => {
+  process.env.MODEL = "claude-haiku-4-5";
+  try {
+    const sent = fakeClaude([[use("submit_draft", FORM)]]);
+    await draft();
+    assert.strictEqual(sent[0].temperature, 0);
+  } finally { delete process.env.MODEL; }
+});
+
+test("stability: no temperature for the default model, which refuses it", async () => {
+  const sent = fakeClaude([[use("submit_draft", FORM)]]);
+  await draft();
+  assert.ok(!("temperature" in sent[0]));
+  const { acceptsTemperature } = require("../netlify/functions/draft");
+  for (const m of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-4-7", "claude-fable-5-2"]) assert.ok(!acceptsTemperature(m), m);
+  for (const m of ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-6"]) assert.ok(acceptsTemperature(m), m);
+});
+
+test("stability: a model that refuses temperature is asked again without it", async () => {
+  process.env.MODEL = "claude-unknown-9";
+  const sent = [];
+  global.fetch = async (url, opt) => {
+    const body = JSON.parse(opt.body);
+    sent.push(body);
+    if ("temperature" in body) return { ok: false, status: 400, text: async () => "temperature is not supported for this model" };
+    return { ok: true, json: async () => ({ stop_reason: "tool_use", content: [use("submit_draft", FORM)] }) };
+  };
+  try {
+    const r = await draft();
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(sent.length, 2);
+    assert.ok(!("temperature" in sent[1]));
+  } finally { delete process.env.MODEL; }
+});
+
+test("calibration: the 3 Needs you examples are in the system prompt", () => {
+  const { draftSystem } = require("../netlify/functions/draft");
+  const s = draftSystem([]);
+  assert.match(s, /delivered but the customer has nothing/);
+  assert.match(s, /forgot a promo code/);
+  assert.match(s, /discount on several pairs/);
+});
+
+test("calibration: 5 tickets are expected as Needs you (Alicia, Ben, Max, Olivia, Mark)", () => {
+  const tickets = require("../data/tickets.json");
+  const needs = tickets.filter((t) => t.expected === "needs_you").map((t) => t.customer.split(" ")[0]);
+  assert.deepStrictEqual(needs.sort(), ["Alicia", "Ben", "Mark", "Max", "Olivia"]);
+});
+
+const draftWithRules = async (rules, id = "t2") => {
+  const r = await handler({ httpMethod: "POST", headers: { "x-access-code": "Eastward" }, body: JSON.stringify({ mode: "draft", ticket: { id }, rules }) });
+  return { status: r.statusCode, body: JSON.parse(r.body) };
+};
+
+test("rules: numbered first in the system prompt, the plan names the rule applied", async () => {
+  const rules = [{ text: "Sign every reply with a smiley." }, { text: "If a delivered parcel is missing, offer to resend for free after 24 hours." }];
+  const sent = fakeClaude([[use("submit_draft", {
+    ...FORM, plan: ["Checked order #1043", "Set the reply aside for you to approve"], rules_applied: [2, 2, 7, "x"],
+  })]]);
+  const r = await draftWithRules(rules);
+  assert.match(sent[0].system, /THE OWNER'S RULES \(they come first\)/);
+  assert.match(sent[0].system, /1\. Sign every reply with a smiley\.\n2\. If a delivered parcel/);
+  assert.deepStrictEqual(r.body.plan, [
+    "Checked order #1043",
+    "Applied your rule: If a delivered parcel is missing, offer to resend for free after 24 hours.",
+    "Set the reply aside for you to approve",
+  ]);
+  assert.deepStrictEqual(r.body.rules_applied, [rules[1].text]);
+});
+
+test("rules: no rule applied, no rule step; rules from the page are cleaned and capped", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ text: `Rule ${i + 1}\nwith a break` }));
+  const sent = fakeClaude([[use("submit_draft", { ...FORM, rules_applied: [] })]]);
+  const r = await draftWithRules([...many, { text: "" }, null], "t1");
+  assert.ok(!r.body.plan.some((p) => /Applied your rule/.test(p)));
+  assert.match(sent[0].system, /1\. Rule 11 with a break/);
+  assert.match(sent[0].system, /20\. Rule 30 with a break/);
+  assert.doesNotMatch(sent[0].system, /21\./);
+});

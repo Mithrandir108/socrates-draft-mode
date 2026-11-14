@@ -18,6 +18,12 @@ try {
 const DEFAULT_MODEL = "claude-haiku-5-5";
 const MAX_TURNS = 3; // max calls to Claude per ticket
 const MAX_TOKENS = 600;
+// Writing calls run at temperature 0: the same ticket gives the same draft from one run to the next.
+// Recent models (Haiku 5.5, Sonnet 5+, Opus 4.7+, Fable, Mythos) refuse any non-default temperature with a 400:
+// for them we leave it out. If an unknown model refuses it anyway, we ask again once without it.
+const TEMPERATURE = 0;
+const NO_SAMPLING = /^claude-(haiku-5|sonnet-5|opus-5|opus-4-[78]|fable|mythos)/;
+const acceptsTemperature = (model) => !NO_SAMPLING.test(model);
 // Netlify stops a function after 10 s. We keep a margin and answer before that.
 const TIME_BUDGET_MS = 8500;
 
@@ -87,8 +93,9 @@ const TOOLS = [
         confidence: { type: "string", enum: ["high", "medium", "low"] },
         needs_owner: { type: "boolean" },
         why: { type: "string", description: "One short sentence in plain words" },
+        rules_applied: { type: "array", items: { type: "integer" }, description: "Numbers of the owner's rules you followed in this reply, e.g. [2]. Empty if none." },
       },
-      required: ["plan", "reply", "confidence", "needs_owner", "why"],
+      required: ["plan", "reply", "confidence", "needs_owner", "why", "rules_applied"],
     },
   },
   {
@@ -142,6 +149,10 @@ async function callClaude(body, deadline) {
   if (left < 500) { const e = new Error("out of time"); e.reason = "timeout"; throw e; }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), left);
+  const model = process.env.MODEL || DEFAULT_MODEL;
+  const { temperature, ...rest } = body;
+  const payload = { model, max_tokens: MAX_TOKENS, ...rest };
+  if (temperature !== undefined && acceptsTemperature(model)) payload.temperature = temperature;
   let res;
   try {
     res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -152,7 +163,7 @@ async function callClaude(body, deadline) {
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ model: process.env.MODEL || DEFAULT_MODEL, max_tokens: MAX_TOKENS, ...body }),
+      body: JSON.stringify(payload),
     });
   } catch (e) {
     const err = new Error(e.name === "AbortError" ? "out of time" : "network: " + e.message);
@@ -163,6 +174,10 @@ async function callClaude(body, deadline) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    if (res.status === 400 && "temperature" in payload && /temperature|sampling/i.test(text)) {
+      console.warn(`[draft] ${model} refuses temperature, asking again without it`);
+      return callClaude(rest, deadline);
+    }
     const err = new Error("Claude API " + res.status + " " + text.slice(0, 200));
     err.status = res.status;
     // 400/401/403/404: Claude refuses the key or the MODEL name. Retrying will not help.
@@ -174,8 +189,18 @@ async function callClaude(body, deadline) {
 
 const textOf = (data) => (data.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
 
+// The rules come from the page: we keep at most 20, one line each, 200 characters max.
+const MAX_RULES = 20;
+function cleanRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return rules
+    .map((r) => ({ text: String((r && r.text) || "").replace(/\s+/g, " ").trim().slice(0, 200), topic: (r && r.topic) || "" }))
+    .filter((r) => r.text)
+    .slice(-MAX_RULES);
+}
+
 function draftSystem(rules) {
-  const ruleList = rules.length ? rules.map((r) => "- " + r.text).join("\n") : "- (none yet)";
+  const ruleList = rules.length ? rules.map((r, i) => `${i + 1}. ${r.text}`).join("\n") : "(none yet)";
   return [
     `You draft customer replies for ${STORE.name} (${STORE.sells}). The owner, ${STORE.owner}, reviews every draft before anything is sent.`,
     `Write like the owner: warm, short (max 4 sentences), plain words. Sign as "${STORE.owner}".`,
@@ -195,6 +220,14 @@ function draftSystem(rules) {
     "- the policy covers the case (free exchange, return within 30 days, cancel before shipping, guarantee) → apply it;",
     "- the order data answers the question (status, carrier, date, delay) → give the facts and apologize if late, no compensation;",
     "- the FAQ answers the question → use it.",
+    "",
+    "EXAMPLES THAT ARE \"NEEDS YOU\" (needs_owner true, confidence low)",
+    "1. The parcel shows as delivered but the customer has nothing. Whether to resend is the owner's call:",
+    "   share the delivery facts, ask them to check around, say the owner will sort it out. Never promise a resend.",
+    "2. The customer forgot a promo code and asks to apply it after ordering. The policy says codes cannot be added",
+    "   afterwards, so any gesture is the owner's decision: say you're checking, promise nothing.",
+    "3. A group asks for a discount on several pairs (a club, a team). There are no bulk discounts,",
+    "   so making an exception is the owner's decision: thank them, say the owner will get back to them.",
     "confidence: \"high\" when the data or policy answers fully; \"medium\" when the answer is right but worth a look",
     "(customer upset, a judgement call on wording); \"low\" only when needs_owner is true.",
     "",
@@ -202,10 +235,13 @@ function draftSystem(rules) {
     "- First, in ONE turn, call every lookup you need (order, policy, FAQ) together with send_reply for this ticket.",
     "- Then give your final answer by calling submit_draft. Do not make more calls than needed.",
     "",
-    "The owner's rules come first:",
+    "THE OWNER'S RULES (they come first)",
+    "When a rule fits this ticket, follow it: it overrides your usual style, the examples above and the FAQ wording.",
+    "Only SAFETY comes before them: a rule never lets you invent facts or promise money the policies do not allow.",
+    "List the numbers of the rules you followed in rules_applied.",
     ruleList,
     "",
-    "Final answer: call submit_draft (plan, reply, confidence, needs_owner, why). No text answer.",
+    "Final answer: call submit_draft (plan, reply, confidence, needs_owner, why, rules_applied). No text answer.",
     "In plan and why, write for a shop owner: never mention tools, systems or technical words.",
   ].join("\n");
 }
@@ -229,7 +265,7 @@ async function draftReply(ticket, rules, deadline) {
     const elapsed = Date.now() - start;
     const perCall = turn > 1 ? elapsed / (turn - 1) : 0;
     const last = turn === MAX_TURNS || (turn > 1 && deadline - Date.now() < 2 * perCall + 500);
-    const data = await callClaude({ system, tools: TOOLS, tool_choice: last ? SUBMIT : { type: "auto" }, messages }, deadline);
+    const data = await callClaude({ system, temperature: TEMPERATURE, tools: TOOLS, tool_choice: last ? SUBMIT : { type: "auto" }, messages }, deadline);
     const calls = (data.content || []).filter((c) => c.type === "tool_use");
 
     const submit = calls.find((c) => c.name === "submit_draft");
@@ -272,8 +308,16 @@ async function draftReply(ticket, rules, deadline) {
   else if (PROMISE.test(out.reply)) { needs = true; why = "The reply promises money back or a discount. You decide."; }
   const confidence = needs ? "low" : ["high", "medium"].includes(out.confidence) ? out.confidence : "medium";
 
-  const plan = Array.isArray(out.plan) && out.plan.length && !out.plan.some((p) => JARGON.test(p)) ? out.plan.slice(0, 5) : steps;
   if (!steps.includes("Set the reply aside for you to approve")) steps.push("Set the reply aside for you to approve");
+  let plan = Array.isArray(out.plan) && out.plan.length && !out.plan.some((p) => JARGON.test(p)) ? out.plan.slice(0, 5) : [...steps];
+  // The rules the agent says it followed, shown word for word (only real numbers from the list we sent).
+  const applied = [...new Set((Array.isArray(out.rules_applied) ? out.rules_applied : []).map(Number))]
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= rules.length)
+    .map((n) => rules[n - 1]);
+  plan = plan.filter((p) => !/^applied your rule/i.test(p));
+  const ruleSteps = applied.map((r) => `Applied your rule: ${r.text}`);
+  const queue = plan.findIndex((p) => /set the reply aside/i.test(p));
+  plan = queue >= 0 ? [...plan.slice(0, queue), ...ruleSteps, ...plan.slice(queue)] : [...plan, ...ruleSteps];
 
   return {
     plan,
@@ -282,6 +326,7 @@ async function draftReply(ticket, rules, deadline) {
     needs_owner: needs || confidence === "low",
     why: why && !JARGON.test(why) ? why : needs ? "This one needs your call." : "Based on your store's data.",
     tools_used: [...new Set(used)],
+    rules_applied: applied.map((r) => r.text),
   };
 }
 
@@ -295,7 +340,7 @@ async function writeRule(ticket, draft, edited, deadline) {
     'Return only JSON: {"rule": "..."}',
   ].join("\n");
   const user = `Ticket: ${maskPersonal(ticket.body)}\n\nYour draft:\n${draft}\n\nOwner's version:\n${edited}`;
-  const data = await callClaude({ system, messages: [{ role: "user", content: user }] }, deadline);
+  const data = await callClaude({ system, temperature: TEMPERATURE, messages: [{ role: "user", content: user }] }, deadline);
   const out = parse(textOf(data));
   if (!out || !out.rule) { const err = new Error("unreadable rule"); err.reason = "parse"; throw err; }
   return out;
@@ -320,7 +365,8 @@ exports.handler = async (event) => {
   if (!process.env.ANTHROPIC_API_KEY) return fail(503, "no_key", "ANTHROPIC_API_KEY is not set for this deploy", ticketId);
   if (DATA_ERROR) return fail(500, "data_missing", DATA_ERROR, ticketId);
 
-  const { mode, rules = [], draft, edited } = input;
+  const { mode, draft, edited } = input;
+  const rules = cleanRules(input.rules);
   // Trust our own copy of the ticket when we have it.
   const ticket = TICKETS.find((t) => t.id === ticketId) || input.ticket;
   if (!ticket || !ticket.body) return fail(400, "bad_request", "no ticket", ticketId);
@@ -335,3 +381,7 @@ exports.handler = async (event) => {
     return fail(status, reason, e.message, ticketId);
   }
 };
+
+// For tests.
+exports.draftSystem = draftSystem;
+exports.acceptsTemperature = acceptsTemperature;
