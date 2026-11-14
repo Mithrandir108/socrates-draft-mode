@@ -127,3 +127,34 @@ test("calibration: 5 tickets are expected as Needs you (Alicia, Ben, Max, Olivia
   const needs = tickets.filter((t) => t.expected === "needs_you").map((t) => t.customer.split(" ")[0]);
   assert.deepStrictEqual(needs.sort(), ["Alicia", "Ben", "Mark", "Max", "Olivia"]);
 });
+
+const draftWithRules = async (rules, id = "t2") => {
+  const r = await handler({ httpMethod: "POST", headers: { "x-access-code": "Eastward" }, body: JSON.stringify({ mode: "draft", ticket: { id }, rules }) });
+  return { status: r.statusCode, body: JSON.parse(r.body) };
+};
+
+test("rules: numbered first in the system prompt, the plan names the rule applied", async () => {
+  const rules = [{ text: "Sign every reply with a smiley." }, { text: "If a delivered parcel is missing, offer to resend for free after 24 hours." }];
+  const sent = fakeClaude([[use("submit_draft", {
+    ...FORM, plan: ["Checked order #1043", "Set the reply aside for you to approve"], rules_applied: [2, 2, 7, "x"],
+  })]]);
+  const r = await draftWithRules(rules);
+  assert.match(sent[0].system, /THE OWNER'S RULES \(they come first\)/);
+  assert.match(sent[0].system, /1\. Sign every reply with a smiley\.\n2\. If a delivered parcel/);
+  assert.deepStrictEqual(r.body.plan, [
+    "Checked order #1043",
+    "Applied your rule: If a delivered parcel is missing, offer to resend for free after 24 hours.",
+    "Set the reply aside for you to approve",
+  ]);
+  assert.deepStrictEqual(r.body.rules_applied, [rules[1].text]);
+});
+
+test("rules: no rule applied, no rule step; rules from the page are cleaned and capped", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ text: `Rule ${i + 1}\nwith a break` }));
+  const sent = fakeClaude([[use("submit_draft", { ...FORM, rules_applied: [] })]]);
+  const r = await draftWithRules([...many, { text: "" }, null], "t1");
+  assert.ok(!r.body.plan.some((p) => /Applied your rule/.test(p)));
+  assert.match(sent[0].system, /1\. Rule 11 with a break/);
+  assert.match(sent[0].system, /20\. Rule 30 with a break/);
+  assert.doesNotMatch(sent[0].system, /21\./);
+});

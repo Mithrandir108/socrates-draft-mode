@@ -93,8 +93,9 @@ const TOOLS = [
         confidence: { type: "string", enum: ["high", "medium", "low"] },
         needs_owner: { type: "boolean" },
         why: { type: "string", description: "One short sentence in plain words" },
+        rules_applied: { type: "array", items: { type: "integer" }, description: "Numbers of the owner's rules you followed in this reply, e.g. [2]. Empty if none." },
       },
-      required: ["plan", "reply", "confidence", "needs_owner", "why"],
+      required: ["plan", "reply", "confidence", "needs_owner", "why", "rules_applied"],
     },
   },
   {
@@ -188,8 +189,18 @@ async function callClaude(body, deadline) {
 
 const textOf = (data) => (data.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
 
+// The rules come from the page: we keep at most 20, one line each, 200 characters max.
+const MAX_RULES = 20;
+function cleanRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return rules
+    .map((r) => ({ text: String((r && r.text) || "").replace(/\s+/g, " ").trim().slice(0, 200), topic: (r && r.topic) || "" }))
+    .filter((r) => r.text)
+    .slice(-MAX_RULES);
+}
+
 function draftSystem(rules) {
-  const ruleList = rules.length ? rules.map((r) => "- " + r.text).join("\n") : "- (none yet)";
+  const ruleList = rules.length ? rules.map((r, i) => `${i + 1}. ${r.text}`).join("\n") : "(none yet)";
   return [
     `You draft customer replies for ${STORE.name} (${STORE.sells}). The owner, ${STORE.owner}, reviews every draft before anything is sent.`,
     `Write like the owner: warm, short (max 4 sentences), plain words. Sign as "${STORE.owner}".`,
@@ -224,10 +235,13 @@ function draftSystem(rules) {
     "- First, in ONE turn, call every lookup you need (order, policy, FAQ) together with send_reply for this ticket.",
     "- Then give your final answer by calling submit_draft. Do not make more calls than needed.",
     "",
-    "The owner's rules come first:",
+    "THE OWNER'S RULES (they come first)",
+    "When a rule fits this ticket, follow it: it overrides your usual style, the examples above and the FAQ wording.",
+    "Only SAFETY comes before them: a rule never lets you invent facts or promise money the policies do not allow.",
+    "List the numbers of the rules you followed in rules_applied.",
     ruleList,
     "",
-    "Final answer: call submit_draft (plan, reply, confidence, needs_owner, why). No text answer.",
+    "Final answer: call submit_draft (plan, reply, confidence, needs_owner, why, rules_applied). No text answer.",
     "In plan and why, write for a shop owner: never mention tools, systems or technical words.",
   ].join("\n");
 }
@@ -294,8 +308,16 @@ async function draftReply(ticket, rules, deadline) {
   else if (PROMISE.test(out.reply)) { needs = true; why = "The reply promises money back or a discount. You decide."; }
   const confidence = needs ? "low" : ["high", "medium"].includes(out.confidence) ? out.confidence : "medium";
 
-  const plan = Array.isArray(out.plan) && out.plan.length && !out.plan.some((p) => JARGON.test(p)) ? out.plan.slice(0, 5) : steps;
   if (!steps.includes("Set the reply aside for you to approve")) steps.push("Set the reply aside for you to approve");
+  let plan = Array.isArray(out.plan) && out.plan.length && !out.plan.some((p) => JARGON.test(p)) ? out.plan.slice(0, 5) : [...steps];
+  // The rules the agent says it followed, shown word for word (only real numbers from the list we sent).
+  const applied = [...new Set((Array.isArray(out.rules_applied) ? out.rules_applied : []).map(Number))]
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= rules.length)
+    .map((n) => rules[n - 1]);
+  plan = plan.filter((p) => !/^applied your rule/i.test(p));
+  const ruleSteps = applied.map((r) => `Applied your rule: ${r.text}`);
+  const queue = plan.findIndex((p) => /set the reply aside/i.test(p));
+  plan = queue >= 0 ? [...plan.slice(0, queue), ...ruleSteps, ...plan.slice(queue)] : [...plan, ...ruleSteps];
 
   return {
     plan,
@@ -304,6 +326,7 @@ async function draftReply(ticket, rules, deadline) {
     needs_owner: needs || confidence === "low",
     why: why && !JARGON.test(why) ? why : needs ? "This one needs your call." : "Based on your store's data.",
     tools_used: [...new Set(used)],
+    rules_applied: applied.map((r) => r.text),
   };
 }
 
@@ -342,7 +365,8 @@ exports.handler = async (event) => {
   if (!process.env.ANTHROPIC_API_KEY) return fail(503, "no_key", "ANTHROPIC_API_KEY is not set for this deploy", ticketId);
   if (DATA_ERROR) return fail(500, "data_missing", DATA_ERROR, ticketId);
 
-  const { mode, rules = [], draft, edited } = input;
+  const { mode, draft, edited } = input;
+  const rules = cleanRules(input.rules);
   // Trust our own copy of the ticket when we have it.
   const ticket = TICKETS.find((t) => t.id === ticketId) || input.ticket;
   if (!ticket || !ticket.body) return fail(400, "bad_request", "no ticket", ticketId);
