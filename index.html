@@ -42,10 +42,41 @@ async function callAgent(payload, code) {
     });
     if (res.ok) return res.json();
     const retry = res.status === 429 || (res.status >= 500 && res.status !== 503);
-    if (!retry || attempt === 2) throw new Error("agent unavailable " + res.status);
+    if (!retry || attempt === 2) {
+      const body = await res.json().catch(() => ({}));
+      const err = new Error("agent unavailable " + res.status);
+      err.why = `${res.status} ${body.reason || (res.status === 404 ? "not_found" : "error")}`;
+      err.detail = body.detail || "";
+      throw err;
+    }
     await wait(res.status === 429 ? 1500 : 800);
   }
 }
+
+// Asks the server: is this code accepted, and can the agent write? Nothing is sent to Claude.
+async function checkCode(code) {
+  try {
+    const res = await fetch("/.netlify/functions/draft", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-access-code": code },
+      body: JSON.stringify({ mode: "check" }),
+    });
+    if (res.status === 401) return { state: "wrong" };
+    if (!res.ok) return { state: "offline", why: String(res.status) };
+    const r = await res.json();
+    return { state: r.ready ? "ok" : "backup", why: !r.key ? "no key on this deploy" : !r.data ? "store data not found" : "" };
+  } catch {
+    return { state: "offline", why: "network" };
+  }
+}
+
+const CODE_STATUS = {
+  checking: ["Checking…", "text-stone-500"],
+  ok: ["Code accepted", "text-emerald-700"],
+  backup: ["Code accepted · backup drafts only", "text-amber-700"],
+  wrong: ["Wrong code", "text-rose-700"],
+  offline: ["Can't check the code right now", "text-stone-500"],
+};
 
 // Keeps the access code for the session only.
 const CODE_KEY = "draftmode.accessCode";
@@ -62,10 +93,14 @@ function backupPlan(t) {
   plan.push("Set the reply aside for you to approve");
   return plan;
 }
-const backupDraft = (t) => ({
-  reply: t.demoDraft, confidence: t.demoConfidence, needs_owner: t.demoConfidence === "low",
-  plan: backupPlan(t), status: "draft", source: "backup",
-});
+// why = reason the agent could not write it (e.g. "401 wrong_code", "503 no_key", "429 busy", "502 parse").
+const backupDraft = (t, why) => {
+  console.warn(`[Draft Mode] ${t.id} from backup: ${why}`);
+  return {
+    reply: t.demoDraft, confidence: t.demoConfidence, needs_owner: t.demoConfidence === "low",
+    plan: backupPlan(t), status: "draft", source: "backup", why_backup: why,
+  };
+};
 
 function logEvent(evt, code) {
   fetch("/.netlify/functions/save", {
@@ -93,6 +128,16 @@ function App() {
   const [config, setConfig] = useState({});
   const [code, setCodeState] = useState(readCode);
   const setCode = (c) => { setCodeState(c); writeCode(c); };
+  const [codeStatus, setCodeStatus] = useState(null);
+
+  // Checks the code 0.4 s after the visitor stops typing.
+  useEffect(() => {
+    if (!code.trim()) { setCodeStatus(null); return; }
+    setCodeStatus({ state: "checking" });
+    let live = true;
+    const timer = setTimeout(() => checkCode(code.trim()).then((r) => live && setCodeStatus(r)), 400);
+    return () => { live = false; clearTimeout(timer); };
+  }, [code]);
 
   useEffect(() => {
     Promise.all([
@@ -105,15 +150,18 @@ function App() {
   if (!store) return <p className="p-8">Loading your store…</p>;
 
   const reviewed = tickets.filter((t) => drafts[t.id] && drafts[t.id].status !== "draft").length;
-  const fromBackup = Object.values(drafts).filter((d) => d.source === "backup").length;
+  const backups = Object.values(drafts).filter((d) => d.source === "backup");
+  const fromBackup = backups.length;
+  const backupWhy = Object.entries(backups.reduce((acc, d) => ({ ...acc, [d.why_backup]: (acc[d.why_backup] || 0) + 1 }), {}))
+    .map(([why, n]) => `${why} ×${n}`).join("\n");
 
   async function draftOne(t) {
     let d;
     try {
-      const r = await callAgent({ mode: "draft", ticket: t, rules }, code);
+      const r = await callAgent({ mode: "draft", ticket: t, rules }, code.trim());
       d = { ...r, plan: r.plan && r.plan.length ? r.plan : backupPlan(t), status: "draft", source: "agent" };
-    } catch {
-      d = backupDraft(t);
+    } catch (e) {
+      d = backupDraft(t, e.why ? e.why + (e.detail ? " · " + e.detail : "") : "network");
     }
     setDrafts((prev) => ({ ...prev, [t.id]: d }));
   }
@@ -146,7 +194,7 @@ function App() {
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], reply: text, status: "edited" } }));
     logEvent({ type: "edit", ticketId: t.id, topic: t.topic, detail: text }, code);
     let rule;
-    try { rule = (await callAgent({ mode: "rule", ticket: t, draft: before, edited: text }, code)).rule; }
+    try { rule = (await callAgent({ mode: "rule", ticket: t, draft: before, edited: text }, code.trim())).rule; }
     catch { rule = t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`; }
     setPending({ text: rule, topic: t.topic });
   }
@@ -174,9 +222,7 @@ function App() {
           <span>{reviewed}/{tickets.length} reviewed</span>
           <span>{rules.length} learned</span>
           <span>{live ? `Live: ${TOPICS[live]}` : "Nothing live yet"}</span>
-          {fromBackup > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-stone-200">{fromBackup} of {tickets.length} from backup</span>}
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Access code"
-            className="border rounded px-2 py-1 w-28 text-xs" />
+          {fromBackup > 0 && <span title={"Why:\n" + backupWhy} className="text-xs px-2 py-0.5 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} from backup</span>}
         </div>
       </header>
 
@@ -191,7 +237,20 @@ function App() {
 
       {step === 1 && (
         <section>
-          <p className="mb-4 text-stone-600">Your last {tickets.length} customer messages. Your agent will draft a reply to each. Nothing gets sent.</p>
+          <div className="sticky top-0 z-10 bg-stone-50 pb-3 mb-3">
+            <p className="mb-3 text-stone-600">Your last {tickets.length} customer messages. Your agent will draft a reply to each. Nothing gets sent.</p>
+            <div className="flex flex-wrap items-center gap-3 mb-3">
+              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Access code"
+                className="border rounded px-3 py-2 text-sm w-48" />
+              {codeStatus && CODE_STATUS[codeStatus.state] && (
+                <span title={codeStatus.why || ""} className={`text-sm ${CODE_STATUS[codeStatus.state][1]}`}>{CODE_STATUS[codeStatus.state][0]}</span>
+              )}
+            </div>
+            <button onClick={draftAll} disabled={busy}
+              className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium disabled:opacity-50">
+              {busy ? "Your agent is writing…" : "Let my agent draft the replies"}
+            </button>
+          </div>
           {Object.keys(TOPICS).map((k) => (
             <div key={k} className="mb-4">
               <h2 className="font-medium mb-2">{TOPICS[k]}</h2>
@@ -203,10 +262,6 @@ function App() {
               ))}
             </div>
           ))}
-          <button onClick={draftAll} disabled={busy}
-            className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium disabled:opacity-50">
-            {busy ? "Your agent is writing…" : "Let my agent draft the replies"}
-          </button>
         </section>
       )}
 
