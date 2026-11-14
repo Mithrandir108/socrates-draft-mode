@@ -113,12 +113,36 @@ const backupDraft = (t, why) => {
   };
 };
 
+// Browser backup (until Airtable is connected): every event and every learned rule is kept in this browser.
+// Airtable, when configured on the deploy, gets a copy; the browser copy is kept either way.
+const EVENTS_KEY = "draftmode.events";
+const RULES_KEY = "draftmode.rules";
+const MAX_EVENTS = 500;
+const readList = (key) => { try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+const writeList = (key, list) => { try { localStorage.setItem(key, JSON.stringify(list)); } catch {} };
+
 function logEvent(evt, code) {
+  const e = { ...evt, at: new Date().toISOString(), airtable: false };
+  const list = [...readList(EVENTS_KEY), e].slice(-MAX_EVENTS);
+  writeList(EVENTS_KEY, list);
   fetch("/.netlify/functions/save", {
     method: "POST",
     headers: { "content-type": "application/json", "x-access-code": code },
-    body: JSON.stringify({ ...evt, at: new Date().toISOString() }),
+    body: JSON.stringify(e),
+  }).then((r) => r.json()).then((r) => {
+    if (!r.saved) return;
+    writeList(EVENTS_KEY, readList(EVENTS_KEY).map((x) => (x.at === e.at && x.type === e.type ? { ...x, airtable: true } : x)));
   }).catch(() => {});
+  return list.length;
+}
+
+function downloadEvents() {
+  const blob = new Blob([JSON.stringify(readList(EVENTS_KEY), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `draft-mode-events-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function Badge({ level }) {
@@ -130,7 +154,10 @@ function App() {
   const [store, setStore] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [drafts, setDrafts] = useState({});
-  const [rules, setRules] = useState([]);
+  const [rules, setRulesState] = useState(() => readList(RULES_KEY));
+  const setRules = (r) => { setRulesState(r); writeList(RULES_KEY, r); };
+  const [logged, setLogged] = useState(() => readList(EVENTS_KEY).length);
+  const log = (evt) => setLogged(logEvent(evt, code));
   const [pending, setPending] = useState(null);
   const [live, setLive] = useState(null);
   const [step, setStep] = useState(1);
@@ -199,14 +226,14 @@ function App() {
 
   function approve(t) {
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], status: "approved" } }));
-    logEvent({ type: "approve", ticketId: t.id, topic: t.topic }, code);
+    log({ type: "approve", ticketId: t.id, topic: t.topic });
     next();
   }
 
   async function saveEdit(t, text) {
     const before = drafts[t.id].reply;
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], reply: text, status: "edited" } }));
-    logEvent({ type: "edit", ticketId: t.id, topic: t.topic, detail: text }, code);
+    log({ type: "edit", ticketId: t.id, topic: t.topic, detail: text });
     let rule;
     try { rule = (await callAgent({ mode: "rule", ticket: t, draft: before, edited: text }, code.trim())).rule; }
     catch { rule = t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`; }
@@ -214,7 +241,7 @@ function App() {
   }
 
   function keepRule(keep) {
-    if (keep) { setRules([...rules, pending]); logEvent({ type: "rule", topic: pending.topic, detail: pending.text }, code); }
+    if (keep) { setRules([...rules, pending]); log({ type: "rule", topic: pending.topic, detail: pending.text }); }
     setPending(null); next();
   }
 
@@ -222,7 +249,7 @@ function App() {
 
   function handOver(topic) {
     setLive(topic);
-    logEvent({ type: "handover", topic }, code);
+    log({ type: "handover", topic });
   }
 
   return (
@@ -315,7 +342,12 @@ function App() {
 
       {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} />}
 
-      <footer className="mt-10 text-xs text-stone-400 text-center">Usage is logged to improve this prototype.</footer>
+      <footer className="mt-10 text-xs text-stone-400 text-center">
+        Usage is logged to improve this prototype. {logged} {logged === 1 ? "action" : "actions"} kept in this browser
+        {logged > 0 && <> · <button onClick={downloadEvents} className="underline">Download</button>
+          {" · "}<button onClick={() => { writeList(EVENTS_KEY, []); setLogged(0); }} className="underline">Clear</button></>}
+        {rules.length > 0 && <> · <button onClick={() => setRules([])} className="underline">Forget learned rules</button></>}
+      </footer>
     </div>
   );
 }

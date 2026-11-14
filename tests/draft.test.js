@@ -78,3 +78,52 @@ test("the trap stays Needs you, whatever the form says", async () => {
   assert.strictEqual(r.body.needs_owner, true);
   assert.strictEqual(r.body.confidence, "low");
 });
+
+test("stability: temperature 0 on writing calls when the model accepts it", async () => {
+  process.env.MODEL = "claude-haiku-4-5";
+  try {
+    const sent = fakeClaude([[use("submit_draft", FORM)]]);
+    await draft();
+    assert.strictEqual(sent[0].temperature, 0);
+  } finally { delete process.env.MODEL; }
+});
+
+test("stability: no temperature for the default model, which refuses it", async () => {
+  const sent = fakeClaude([[use("submit_draft", FORM)]]);
+  await draft();
+  assert.ok(!("temperature" in sent[0]));
+  const { acceptsTemperature } = require("../netlify/functions/draft");
+  for (const m of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-4-7", "claude-fable-5-2"]) assert.ok(!acceptsTemperature(m), m);
+  for (const m of ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-6"]) assert.ok(acceptsTemperature(m), m);
+});
+
+test("stability: a model that refuses temperature is asked again without it", async () => {
+  process.env.MODEL = "claude-unknown-9";
+  const sent = [];
+  global.fetch = async (url, opt) => {
+    const body = JSON.parse(opt.body);
+    sent.push(body);
+    if ("temperature" in body) return { ok: false, status: 400, text: async () => "temperature is not supported for this model" };
+    return { ok: true, json: async () => ({ stop_reason: "tool_use", content: [use("submit_draft", FORM)] }) };
+  };
+  try {
+    const r = await draft();
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(sent.length, 2);
+    assert.ok(!("temperature" in sent[1]));
+  } finally { delete process.env.MODEL; }
+});
+
+test("calibration: the 3 Needs you examples are in the system prompt", () => {
+  const { draftSystem } = require("../netlify/functions/draft");
+  const s = draftSystem([]);
+  assert.match(s, /delivered but the customer has nothing/);
+  assert.match(s, /forgot a promo code/);
+  assert.match(s, /discount on several pairs/);
+});
+
+test("calibration: 5 tickets are expected as Needs you (Alicia, Ben, Max, Olivia, Mark)", () => {
+  const tickets = require("../data/tickets.json");
+  const needs = tickets.filter((t) => t.expected === "needs_you").map((t) => t.customer.split(" ")[0]);
+  assert.deepStrictEqual(needs.sort(), ["Alicia", "Ben", "Mark", "Max", "Olivia"]);
+});
