@@ -33,7 +33,9 @@ const BATCH = 5; // max drafts written at the same time
 // Blue is kept for "Help & learn" and "Run again" only.
 const PRIMARY = "rounded-full bg-[#1A1A1A] text-white font-medium hover:bg-black disabled:bg-stone-200 disabled:text-stone-500";
 const SECONDARY = "rounded-full bg-white border border-stone-300 text-stone-900 hover:bg-stone-50 disabled:opacity-40";
-const BLUE = "rounded-full bg-sky-700 text-white font-medium hover:bg-sky-800";
+const BLUE = "rounded-full bg-sky-700 text-white font-medium hover:bg-sky-800"; // "Run again"
+const HELP_BTN = "rounded-full bg-[#A9CBE8] text-[#1A1A1A] font-medium hover:bg-[#97BEE0]"; // "Help & learn": light blue, dark text
+const GROW_BTN = "inline-flex items-center px-4 py-1.5 rounded-full bg-[#FFE58A] text-[#1A1A1A] text-sm font-medium hover:bg-[#FFDB5C]"; // "Grow together →"
 // Discreet tabs: grey text, the active one black and underlined.
 const tabCls = (on, wrap = false) => `px-1 sm:px-3 py-2 -mb-px border-b-2 ${wrap ? "text-xs sm:text-sm leading-tight" : "text-sm whitespace-nowrap"} ${on ? "border-stone-900 text-stone-900 font-medium" : "border-transparent text-stone-500 hover:text-stone-800"}`;
 // Sample mode: without an accepted code, or when the agent can't be reached, the agent is never called.
@@ -812,7 +814,7 @@ function App() {
         </div>
         <div className="shrink-0 flex items-center gap-2">
           <GaiaLink />
-          <button onClick={() => setShowHelp(true)} className={`px-4 py-1.5 text-sm ${BLUE}`}>Help & learn</button>
+          <button onClick={() => setShowHelp(true)} className={`px-4 py-1.5 text-sm ${HELP_BTN}`}>Help & learn</button>
         </div>
       </header>
 
@@ -1313,6 +1315,20 @@ function Practice({ result, running, onRun, sample }) {
 // "Your next win": once a topic answers alone, the next Ready topic gets this badge when the share of the
 // first topic's tickets approved as is reaches config.readyThreshold. It says what it would add, in answers a month.
 const PRICING_URL = "https://www.gorgias.com/pricing";
+// The very light green growth box with ↗, a yellow "Grow together →" button and the plan as a small grey note.
+function GrowthBox({ title, text, included, className = "" }) {
+  return (
+    <div className={`p-3 rounded-lg bg-emerald-50 flex gap-3 text-sm text-[#1A1A1A] ${className}`}>
+      <span className="text-emerald-700 text-lg leading-none" aria-hidden="true">↗</span>
+      <div className="min-w-0">
+        <p className="font-bold">{title}</p>
+        <p className="mt-0.5">{text}</p>
+        <a href={PRICING_URL} target="_blank" rel="noopener noreferrer" className={`mt-2 ${GROW_BTN}`}>Grow together →</a>
+        <p className="mt-2 text-xs text-stone-500">Your current plan includes {included} automated answers a month.</p>
+      </div>
+    </div>
+  );
+}
 function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth, minutesPerTicket, included }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
@@ -1330,6 +1346,13 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
     const x = Math.max(1, Math.round((s.n / total) * perMonth));
     return `About ${x} more customer questions answered for you every month: ~${fmtHours((x * minutesPerTicket) / 60)} hours back to grow your store.`;
   };
+  // Nothing Ready is left to hand over: a growth card sums up what the topics already handed over bring.
+  const noneLeft = live.length > 0 && !stats.some((s) => s.ready && !live.includes(s.k));
+  const liveN = tickets.filter((t) => live.includes(t.topic)).length;
+  const liveMonth = Math.max(1, Math.round((liveN / total) * perMonth));
+  const liveText = perMonth > 0
+    ? `About ${liveMonth} customer questions a month answered for you: ~${fmtHours((liveMonth * minutesPerTicket) / 60)} hours back to grow your store.`
+    : `About ${liveN} of every ${total} customer questions answered for you.`;
   return (
     <section>
       <p className="mb-2 text-stone-600">Conversation topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
@@ -1364,15 +1387,7 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
             )}
           </div>
           {another === s && (
-            <div className="mt-3 p-3 rounded-lg bg-emerald-50 flex gap-3 text-sm text-[#1A1A1A]">
-              <span className="text-emerald-700 text-lg leading-none" aria-hidden="true">↗</span>
-              <div className="min-w-0">
-                <p className="font-bold">Fuel your growth: hand this over next</p>
-                <p className="mt-0.5">{gain(s)}</p>
-                <a href={PRICING_URL} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 font-medium underline text-emerald-800 hover:text-emerald-900">Grow together →</a>
-                <p className="mt-1 text-xs text-stone-500">Your current plan includes {included} automated answers a month.</p>
-              </div>
-            </div>
+            <GrowthBox className="mt-3" title="Fuel your growth: hand this over next" text={gain(s)} included={included} />
           )}
           {!live.includes(s.k) && s.ready && !practiced && (
             <p className="mt-2 text-xs text-stone-600">Run a practice run first (above).</p>
@@ -1390,6 +1405,10 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
           )}
         </div>
       ))}
+      {noneLeft && (
+        <GrowthBox className="mt-3" included={included} text={liveText}
+          title={`Your agent now answers ${live.length} conversation topic${live.length === 1 ? "" : "s"} for you`} />
+      )}
       {live.length > 0 && <div className="mt-3"><ResourceCard r={next} /></div>}
     </section>
   );

@@ -10,7 +10,7 @@
     "returns": "Returns within 30 days, unworn only. Exchanges are free. Refunds go back to the original payment within 5 business days.",
     "discounts": "One code per order. Codes cannot be added after the order is placed. WELCOME10 gives 10% off a first order. No bulk discounts.",
     "cancellation": "Orders can be cancelled until they ship. After shipping, the customer uses a return.",
-    "guarantee": "Lifetime guarantee against holes: the customer sends a photo, we send a new pair for free."
+    "guarantee": "Lifetime guarantee: a photo of the hole is enough, no order or receipt needed. We send a new pair for free."
   },
   "orders": {
     "#1041": {
