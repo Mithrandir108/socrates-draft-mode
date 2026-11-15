@@ -1,7 +1,10 @@
 [
-  { "id": "r1", "showAt": "tone", "title": "Gorgias Academy", "why": "Short lessons to set up your agent your way, at your own pace.", "cta": "Open the Academy", "url": "https://www.gorgias.com/customer-resources/academy" },
+  { "id": "r1", "showAt": ["tone", "library"], "title": "Gorgias Academy", "why": "Short lessons to set up your agent your way, at your own pace.", "cta": "Take a short lesson", "url": "https://www.gorgias.com/customer-resources/academy" },
+  { "id": "r7", "showAt": ["tone", "library"], "title": "Help Center", "why": "Step-by-step how-tos for every setting in your account.", "cta": "Find a how-to", "url": "https://docs.gorgias.com/en-US" },
+  { "id": "r8", "showAt": ["tone", "library"], "title": "Gorgias Community", "why": "Store owners helping store owners.", "cta": "Ask other merchants", "url": "https://community.gorgias.com/feed" },
+  { "id": "r9", "showAt": ["tone", "library"], "title": "Gaia", "why": "Prefer to have it done for you? Gaia can set this up in your Gorgias account.", "note": "In your Gorgias account", "cta": "Ask Gaia", "message": "Gaia is waiting in your Gorgias account. Ask it: \"Set up my FAQ and my tone.\" Nothing goes live without your OK." },
   { "id": "r2", "showAt": "handover", "title": "Automation Power Kit", "why": "Your first topic runs on its own. This guide shows how to hand over the next ones.", "cta": "Get the guide", "url": "https://www.gorgias.com/ebook/automation-power-kit" },
-  { "id": "r3", "showAt": "drafts", "title": "Introducing Helpdesk 2.0", "why": "See how your team handles the tickets your agent leaves to you.", "cta": "Read the article", "url": "https://www.gorgias.com/blog/introducing-helpdesk-2-0" },
+  { "id": "r3", "showAt": "library", "title": "Introducing Helpdesk 2.0", "why": "See how your team handles the tickets your agent leaves to you.", "cta": "Read the article", "url": "https://www.gorgias.com/blog/introducing-helpdesk-2-0" },
   { "id": "r4", "showAt": "library", "title": "Playbooks", "why": "Ready-made plays for the most common support situations.", "cta": "Browse playbooks", "url": "https://www.gorgias.com/playbooks" },
   { "id": "r5", "showAt": "library", "title": "Ebooks", "why": "Deeper guides on support, automation and growth.", "cta": "Browse ebooks", "url": "https://www.gorgias.com/ebooks" },
   { "id": "r6", "showAt": "library", "title": "Blog", "why": "What other merchants are doing, week by week.", "cta": "Read the blog", "url": "https://www.gorgias.com/blog" }
