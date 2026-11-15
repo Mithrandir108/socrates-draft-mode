@@ -34,7 +34,8 @@ const BATCH = 5; // max drafts written at the same time
 const PRIMARY = "rounded-full bg-[#1A1A1A] text-white font-medium hover:bg-black disabled:bg-stone-200 disabled:text-stone-500";
 const SECONDARY = "rounded-full bg-white border border-stone-300 text-stone-900 hover:bg-stone-50 disabled:opacity-40";
 const BLUE = "rounded-full bg-sky-700 text-white font-medium hover:bg-sky-800"; // "Run again"
-const HELP_BTN = "rounded-full bg-[#A9CBE8] text-[#1A1A1A] font-medium hover:bg-[#97BEE0]"; // "Help & learn": light blue, dark text
+// "Help & learn": light blue → mid blue gradient with dark text (5.6:1 at the darkest point, 10.3:1 at the lightest).
+const HELP_BTN = "rounded-full bg-gradient-to-r from-[#A9CBE8] to-[#569AC4] text-[#1A1A1A] font-medium hover:brightness-95";
 const GROW_BTN = "inline-flex items-center px-4 py-1.5 rounded-full bg-[#FFE58A] text-[#1A1A1A] text-sm font-medium hover:bg-[#FFDB5C]"; // "Grow together →"
 // Discreet tabs: grey text, the active one black and underlined.
 const tabCls = (on, wrap = false) => `px-1 sm:px-3 py-2 -mb-px border-b-2 ${wrap ? "text-xs sm:text-sm leading-tight" : "text-sm whitespace-nowrap"} ${on ? "border-stone-900 text-stone-900 font-medium" : "border-transparent text-stone-500 hover:text-stone-800"}`;
@@ -415,6 +416,7 @@ const DONE = {
   approved: ["Approved", "bg-emerald-100 text-emerald-800"],
   edited: ["Corrected", "bg-sky-100 text-sky-800"],
   alone: ["Answered alone", "bg-emerald-700 text-white"],
+  todo: ["To review", "bg-stone-100 text-stone-600"],
 };
 function DoneStatus({ status }) {
   const [label, cls] = DONE[status] || DONE.approved;
@@ -468,6 +470,7 @@ function App() {
   const openedAt = useRef(null);
   const [showAssume, setShowAssume] = useState(false);
   const [search, setSearch] = useState(""); // History: name, T-number or message
+  const [historyTopic, setHistoryTopic] = useState(null); // History filtered on one conversation topic (from screen 4)
   const [startSample, setStartSample] = useState(false); // "or see a sample store": clears the code, then shows sample replies
   const startTop = useRef(null); // the "Start reviewing" button under screen 2's intro
   const [startTopVisible, setStartTopVisible] = useState(true);
@@ -565,7 +568,9 @@ function App() {
   const doneStatus = (t) => (live.includes(t.topic) ? "alone" : drafts[t.id] && drafts[t.id].status === "edited" ? "edited" : drafts[t.id] && drafts[t.id].status === "approved" ? "approved" : null);
   const doneList = byPriority.filter((t) => doneStatus(t));
   const toReviewList = byPriority.filter((t) => !doneStatus(t));
-  const historyList = doneList.filter((t) => matchesSearch(t, search));
+  // Filtered on a topic: every ticket of it, the ones still to review included ("To review"). Otherwise: done ones only.
+  const historyBase = historyTopic ? byPriority.filter((t) => t.topic === historyTopic) : doneList;
+  const historyList = historyBase.filter((t) => matchesSearch(t, search));
   const backups = Object.values(drafts).filter((d) => d.source === "backup");
   const fromBackup = backups.length;
   const backupWhy = Object.entries(backups.reduce((acc, d) => ({ ...acc, [d.why_backup]: (acc[d.why_backup] || 0) + 1 }), {}))
@@ -769,7 +774,7 @@ function App() {
     setReview({ ms: 0, n: 0 }); setHours(0); setAssume({});
     // Replies still being written stop here, and the session kept in this browser is wiped right away.
     runRef.current += 1;
-    setBusy(false); setPracticing(null); setSearch(""); setShowAssume(false);
+    setBusy(false); setPracticing(null); setSearch(""); setHistoryTopic(null); setShowAssume(false);
     try { localStorage.removeItem(SESSION_KEY); } catch {}
     window.scrollTo(0, 0);
   }
@@ -785,6 +790,14 @@ function App() {
     const i = guideTicketId ? tickets.findIndex((t) => t.id === guideTicketId) : -1;
     setIdx(i >= 0 ? i : 0); setStep(3);
   }
+
+  // Opens one ticket on screen 3 (practice run links, History).
+  function openTicket(id) {
+    const i = tickets.findIndex((t) => t.id === id);
+    if (i >= 0) { setIdx(i); setStep(3); }
+  }
+  // Screen 4: a conversation topic's name opens History filtered on it.
+  function openTopicHistory(topic) { setHistoryTopic(topic); setSearch(""); setStep(5); }
 
   // "Review X more first" on screen 4: opens screen 3 on the first ticket of that topic not reviewed yet.
   function reviewTopic(topic) {
@@ -822,7 +835,7 @@ function App() {
         community={resources.find((r) => r.id === "r8")} officeHours={resources.find((r) => r.id === "r10")} />
 
       <div className="flex flex-wrap items-center gap-2 mb-4 text-xs">
-        {reviewed ? <StatusPill label={`${reviewed} reviewed by you`} onClick={() => setStep(5)} /> : <span className="text-stone-500">0 reviewed</span>}
+        {reviewed ? <StatusPill label={`${reviewed} reviewed by you`} onClick={() => { setHistoryTopic(null); setStep(5); }} /> : <span className="text-stone-500">0 reviewed</span>}
         {rules.length
           ? <StatusPill label={`${rules.length} ${rules.length === 1 ? "rule" : "rules"} learned`}
               items={rules.map((r, i) => <span key={r.id || r.at || i}><RuleLabel kind={ruleKind(r)} />{r.text}</span>)} />
@@ -843,7 +856,7 @@ function App() {
       <div className="mb-6 border-b border-stone-200 flex flex-col sm:flex-row sm:items-end">
         <div className="order-1 sm:order-2 flex justify-end items-center mb-2 sm:mb-0 sm:ml-auto">
           <span className="hidden sm:block w-px h-5 bg-stone-300 mr-3 mb-2" aria-hidden="true" />
-          <button onClick={() => Object.keys(drafts).length && setStep(5)} aria-current={step === 5 ? "page" : undefined}
+          <button onClick={() => { if (Object.keys(drafts).length) { setHistoryTopic(null); setStep(5); } }} aria-current={step === 5 ? "page" : undefined}
             className={tabCls(step === 5)}>History ({doneList.length})</button>
         </div>
         <nav className="order-2 sm:order-1 grid grid-cols-4 sm:flex gap-1 sm:gap-6">
@@ -937,15 +950,24 @@ function App() {
 
       {step === 5 && (
         <section>
-          <p className="mb-3 text-stone-600">Every ticket you approved or corrected, and the ones your agent answered alone.</p>
-          {doneList.length > 0 && (
+          <p className="mb-3 text-stone-600">{historyTopic
+            ? `Every ${TOPICS[historyTopic]} ticket, reviewed or not.`
+            : "Every ticket you approved or corrected, and the ones your agent answered alone."}</p>
+          {historyTopic && (
+            <p className="mb-3 text-sm">
+              <button onClick={() => setHistoryTopic(null)} aria-label={`Remove the ${TOPICS[historyTopic]} filter`}
+                className="px-3 py-1 rounded-full bg-stone-900 text-white text-xs font-medium hover:bg-black">{TOPICS[historyTopic]} ✕</button>
+              <span className="ml-2 text-xs text-stone-500">{historyBase.length} ticket{historyBase.length === 1 ? "" : "s"}</span>
+            </p>
+          )}
+          {historyBase.length > 0 && (
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by name, T-number or message" aria-label="Search history"
               className="w-full mb-3 px-4 py-2 rounded-full border border-stone-300 bg-white text-sm" />
           )}
           {historyList.length === 0 && (
             <p className="p-4 rounded-lg border bg-white text-sm text-stone-600">
-              {doneList.length ? `No ticket matches "${search.trim()}".` : "Nothing here yet. Approve or correct a reply and it shows up here."}
+              {historyBase.length ? `No ticket matches "${search.trim()}".` : "Nothing here yet. Approve or correct a reply and it shows up here."}
             </p>
           )}
           {historyList.map((t) => (
@@ -953,7 +975,7 @@ function App() {
               className="w-full text-left bg-white border rounded-lg p-3 mb-2 hover:border-stone-400">
               <div className="flex justify-between items-center gap-2 mb-1">
                 <span className="text-sm font-medium min-w-0"><Ref t={t} />{t.customer} · {TOPICS[t.topic]}</span>
-                <DoneStatus status={doneStatus(t)} />
+                <DoneStatus status={doneStatus(t) || "todo"} />
               </div>
               <p className="text-sm text-stone-600 line-clamp-2">{drafts[t.id] ? drafts[t.id].reply : ""}</p>
             </button>
@@ -1004,9 +1026,9 @@ function App() {
           onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
       )}
 
-      {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} sample={sample} />}
+      {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} sample={sample} onOpen={openTicket} />}
       {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack} onReview={reviewTopic}
-        practiced={!!practice} threshold={config.readyThreshold || 0.9} perMonth={value.perMonth}
+        onTopic={openTopicHistory} practiced={!!practice} threshold={config.readyThreshold || 0.9} perMonth={value.perMonth}
         minutesPerTicket={a.minutesPerTicket} included={config.includedAutomatedAnswers || 30}
         ownerFirstName={store.ownerFirstName || String(store.owner || "").split(" ")[0]}
         next={resourcesAt(resources, "handover")[0]} />}
@@ -1247,7 +1269,11 @@ function HowIGotThis({ d }) {
 
 // Practice run on screen 4: the score, the suspicious request, the gaps by ticket number. Kept after a reload.
 // In sample mode a real score kept from before is never shown (and a sample run is not shown once a real code is in).
-function Practice({ result, running, onRun, sample }) {
+// onOpen(id): opens that ticket on screen 3 (each ticket named in the result is a link).
+function Practice({ result, running, onRun, sample, onOpen }) {
+  const TicketLink = ({ x, children }) => (
+    <button onClick={() => onOpen(x.id)} className="underline decoration-stone-300 hover:decoration-stone-800">{children}</button>
+  );
   const r = result && !!result.sample === sample ? result : null;
   const misses = r ? r.results.filter((x) => !x.ok) : [];
   const needs = r ? r.results.filter((x) => x.got === "needs_you") : [];
@@ -1259,6 +1285,7 @@ function Practice({ result, running, onRun, sample }) {
         <div>
           <p className="font-medium text-sky-950">Practice run</p>
           <p className="text-sm text-stone-600">Before it answers alone, your agent replays your {r ? r.total : 15} tickets with everything it learned from you. Nothing is sent.</p>
+          <p className="text-sm text-stone-600">A dress rehearsal on your own tickets: it shows your agent decides the way you would, so you can hand over replies with confidence.</p>
         </div>
         <button onClick={onRun} disabled={!!running}
           className={`shrink-0 px-4 py-2 text-sm ${r && !running ? BLUE : PRIMARY}`}>
@@ -1288,7 +1315,7 @@ function Practice({ result, running, onRun, sample }) {
               <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this conversation topic with you.</p>
             </div>
           ))}
-          <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x) => `${x.ref} ${x.customer.split(" ")[0]}`).join(", ") : "none"}</p>
+          <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x, i) => <span key={x.id}>{i ? ", " : ""}<TicketLink x={x}>{x.ref} {x.customer.split(" ")[0]}</TicketLink></span>) : "none"}</p>
           {misses.length === 0 ? (
             <p className="text-sm font-bold text-emerald-700">No gaps: every ticket went the right way.</p>
           ) : (
@@ -1297,7 +1324,7 @@ function Practice({ result, running, onRun, sample }) {
               <ul className="space-y-1 bg-white rounded p-2">
                 {misses.map((x) => (
                   <li key={x.id} className="border-l-2 border-rose-300 pl-2">
-                    <span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer} · Expected: {DECISION[x.expected]} · What happened: {DECISION[x.got]}
+                    <TicketLink x={x}><span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer}</TicketLink> · Expected: {DECISION[x.expected]} · What happened: {DECISION[x.got]}
                     {x.why && <span className="block text-xs text-stone-500">{x.why}</span>}
                   </li>
                 ))}
@@ -1312,7 +1339,7 @@ function Practice({ result, running, onRun, sample }) {
 }
 
 // "Let my agent answer" needs a practice run first, and only works on a "Ready" topic.
-// "Your next win": once a topic answers alone, the next Ready topic gets this badge when the share of the
+// "Your next win" (badge + one line): once a topic answers alone, the next Ready topic gets this badge when the share of the
 // first topic's tickets approved as is reaches config.readyThreshold. It says what it would add, in answers a month.
 const PRICING_URL = "https://www.gorgias.com/pricing";
 // The very light green growth box with ↗, a yellow "Grow together →" button and the plan as a small grey note.
@@ -1329,7 +1356,7 @@ function GrowthBox({ title, text, included, className = "" }) {
     </div>
   );
 }
-function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth, minutesPerTicket, included }) {
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, onTopic, next, ownerFirstName, practiced, threshold, perMonth, minutesPerTicket, included }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -1338,30 +1365,34 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
   });
   const first = live.length ? stats.find((s) => s.k === live[0]) : null;
   const trusted = !!(first && first.n && first.ok / first.n >= threshold);
-  const another = trusted ? stats.find((s) => s.ready && !live.includes(s.k)) : null;
+  // The next one to hand over: the Ready topic, not handed over, with the most tickets (first in the list on a tie).
+  const another = trusted ? stats.filter((s) => s.ready && !live.includes(s.k)).reduce((best, s) => (!best || s.n > best.n ? s : best), null) : null;
   const total = tickets.length || 15;
-  // The benefit first; the plan only as a small note. No price, no discount, no "plan" in the link.
-  const gain = (s) => {
-    if (!(perMonth > 0)) return `About ${s.n} of every ${total} customer questions answered for you.`;
-    const x = Math.max(1, Math.round((s.n / total) * perMonth));
-    return `About ${x} more customer questions answered for you every month: ~${fmtHours((x * minutesPerTicket) / 60)} hours back to grow your store.`;
-  };
-  // Nothing Ready is left to hand over: a growth card sums up what the topics already handed over bring.
-  const noneLeft = live.length > 0 && !stats.some((s) => s.ready && !live.includes(s.k));
+  const monthOf = (n) => Math.max(1, Math.round((n / total) * perMonth));
+  // One growth card, at the top: what the topics handed over bring, updated at every hand over or take back.
   const liveN = tickets.filter((t) => live.includes(t.topic)).length;
-  const liveMonth = Math.max(1, Math.round((liveN / total) * perMonth));
   const liveText = perMonth > 0
-    ? `About ${liveMonth} customer questions a month answered for you: ~${fmtHours((liveMonth * minutesPerTicket) / 60)} hours back to grow your store.`
+    ? `About ${monthOf(liveN)} customer questions a month answered for you: ~${fmtHours((monthOf(liveN) * minutesPerTicket) / 60)} hours back to grow your store.`
     : `About ${liveN} of every ${total} customer questions answered for you.`;
+  // The next win: one line only.
+  const nextLine = (s) => perMonth > 0
+    ? `Next: about ${monthOf(s.n)} more questions a month answered for you.`
+    : `Next: about ${s.n} of every ${total} questions answered for you.`;
   return (
     <section>
+      {live.length > 0 && (
+        <GrowthBox className="mb-4" included={included} text={liveText}
+          title={`Your agent answers ${live.length} conversation topic${live.length === 1 ? "" : "s"} for you`} />
+      )}
       <p className="mb-2 text-stone-600">Conversation topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
       <p className="mb-4 text-stone-600">Pick the conversation topics your agent answers alone, once they are Ready. Everything else stays in draft for you. You can take any of them back anytime.</p>
       {stats.map((s) => (
         <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live.includes(s.k) ? "border-emerald-600" : another === s ? "border-emerald-400" : ""}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="font-medium">{TOPICS[s.k]}{" "}
+              <p className="font-medium">
+                <button onClick={() => onTopic(s.k)} title={`See the ${TOPICS[s.k]} tickets`}
+                  className="underline decoration-stone-300 underline-offset-2 hover:decoration-stone-800">{TOPICS[s.k]}</button>{" "}
                 {s.staysWithYou
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 whitespace-nowrap">Stays with you</span>
                   : live.includes(s.k) ? null
@@ -1386,9 +1417,7 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
               </span>
             )}
           </div>
-          {another === s && (
-            <GrowthBox className="mt-3" title="Fuel your growth: hand this over next" text={gain(s)} included={included} />
-          )}
+          {another === s && <p className="mt-2 text-sm text-[#1A1A1A]">{nextLine(s)}</p>}
           {!live.includes(s.k) && s.ready && !practiced && (
             <p className="mt-2 text-xs text-stone-600">Run a practice run first (above).</p>
           )}
@@ -1405,10 +1434,6 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
           )}
         </div>
       ))}
-      {noneLeft && (
-        <GrowthBox className="mt-3" included={included} text={liveText}
-          title={`Your agent now answers ${live.length} conversation topic${live.length === 1 ? "" : "s"} for you`} />
-      )}
       {live.length > 0 && <div className="mt-3"><ResourceCard r={next} /></div>}
     </section>
   );
