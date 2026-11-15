@@ -8,7 +8,7 @@ process.env.ACCESS_CODES = "Eastward";
 delete process.env.ACCESS_CODE;
 const { handler } = require("../netlify/functions/draft");
 
-const FORM = { plan: ["Checked order #1041"], reply: "Hi Jordan, UPS, Nov 17. Maya", confidence: "high", needs_owner: false, why: "From the order." };
+const FORM = { plan: ["Checked order #1041"], reply: "Hi Jordan, UPS, Nov 17. Sophia", confidence: "high", needs_owner: false, why: "From the order." };
 const use = (name, input, id = name) => ({ type: "tool_use", id, name, input });
 const text = (t) => ({ type: "text", text: t });
 
@@ -243,4 +243,14 @@ test("light mode: the code reads order, policy and FAQ, then 1 call for the form
   await drafts({ mode: "draft", light: true, ticket: { id: "t1" } });
   assert.match(sent2[0].messages[0].content, /1Z84A0E20391/);
   assert.match(sent2[0].messages[0].content, /Standard delivery/);
+});
+
+test("owner: the agent signs as Sophia, and every backup draft is signed Sophia", () => {
+  const { draftSystem } = require("../netlify/functions/draft");
+  assert.match(draftSystem([]), /Sign as "Sophia"/);
+  const store = require("../data/store.json");
+  assert.strictEqual(store.ownerFirstName, "Sophia");
+  const tickets = require("../data/tickets.json");
+  for (const t of tickets) assert.match(t.demoDraft, /Sophia/, t.id);
+  assert.doesNotMatch(JSON.stringify([store, tickets]), /Maya/);
 });
