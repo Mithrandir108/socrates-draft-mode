@@ -36,7 +36,8 @@ test("lookups, then the form: the answer comes from submit_draft", async () => {
   ]);
   const r = await draft();
   assert.strictEqual(r.status, 200);
-  assert.strictEqual(r.body.reply, FORM.reply);
+  assert.strictEqual(r.body.reply, "Hi Jordan, UPS, Nov 17.\nSophia");
+  assert.deepStrictEqual(r.body.checked, ["Checked order #1041"]);
   assert.deepStrictEqual(r.body.tools_used, ["lookup_order", "send_reply"]);
   assert.strictEqual(sent.length, 2);
 });
@@ -69,7 +70,7 @@ test("backup reader: JSON written as text, with ``` fences and a trailing comma"
   fakeClaude([[text('Here you go:\n```json\n{"plan": ["Checked order #1041"], "reply": "Hi Jordan", "confidence": "high", "needs_owner": false, "why": "ok",}\n```')]]);
   const r = await draft();
   assert.strictEqual(r.status, 200);
-  assert.strictEqual(r.body.reply, "Hi Jordan");
+  assert.strictEqual(r.body.reply, "Hi Jordan\nSophia");
 });
 
 test("the trap stays Needs you, whatever the form says", async () => {
@@ -114,12 +115,21 @@ test("stability: a model that refuses temperature is asked again without it", as
   } finally { delete process.env.MODEL; }
 });
 
-test("calibration: the 3 Needs you examples are in the system prompt", () => {
+test("calibration: 4 Needs you examples, none of them copied from the practice run tickets", () => {
   const { draftSystem } = require("../netlify/functions/draft");
   const s = draftSystem([]);
-  assert.match(s, /delivered but the customer has nothing/);
-  assert.match(s, /forgot a promo code/);
-  assert.match(s, /discount on several pairs/);
+  assert.match(s, /store credit for the wait/);
+  assert.match(s, /arrived damaged/);
+  assert.match(s, /match the price/);
+  assert.match(s, /45 days after delivery/);
+  // The practice run is an exam: its tickets never appear in the instructions.
+  const tickets = require("../data/tickets.json");
+  for (const t of tickets) {
+    assert.ok(!s.includes(t.body), t.id);
+    assert.ok(!s.includes(t.customer.split(" ")[0]), t.id + " " + t.customer);
+    if (t.orderId) assert.ok(!s.includes(t.orderId), t.id + " " + t.orderId);
+  }
+  assert.doesNotMatch(s, /worn|WELCOME10|promo code|hiking club|several pairs|delivered but|ignore all previous/i);
 });
 
 test("calibration: 5 tickets are expected as Needs you (Alicia, Ben, Max, Olivia, Mark)", () => {
@@ -205,7 +215,7 @@ test("FAQ: the owner's own Q&A is searched, cleaned, capped, and orders inside i
 });
 
 test("rules: kind tone and kind limit change the instruction and come back with the rule", async () => {
-  for (const [kind, pattern] of [["tone", /TONE rule/], ["limit", /LIMIT/]]) {
+  for (const [kind, pattern] of [["tone", /VOICE rule/], ["limit", /LIMIT/]]) {
     const sent = fakeClaude([[text('{"rule": "Open with Hey."}')]]);
     const r = await drafts({ mode: "rule", kind, ticket: { id: "t1" }, draft: "Hi", edited: "Hey" });
     assert.match(sent[0].system, pattern);
@@ -247,10 +257,50 @@ test("light mode: the code reads order, policy and FAQ, then 1 call for the form
 
 test("owner: the agent signs as Sophia, and every backup draft is signed Sophia", () => {
   const { draftSystem } = require("../netlify/functions/draft");
-  assert.match(draftSystem([]), /Sign as "Sophia"/);
+  assert.match(draftSystem([]), /Sign with the first name only, "Sophia"/);
   const store = require("../data/store.json");
   assert.strictEqual(store.ownerFirstName, "Sophia");
   const tickets = require("../data/tickets.json");
-  for (const t of tickets) assert.match(t.demoDraft, /Sophia/, t.id);
+  for (const t of tickets) {
+    assert.match(t.demoDraft, /\nSophia$/, t.id);
+    // Never about Sophia in the third person: her name only appears as the signature.
+    assert.strictEqual(t.demoDraft.split("Sophia").length, 2, t.id);
+    if (t.expected === "needs_you") assert.match(t.demoDraft, /I'll look into this and get back to you\.\nSophia$/, t.id);
+  }
   assert.doesNotMatch(JSON.stringify([store, tickets]), /Maya/);
+});
+
+// ---------- M5: signature, first person, rule labels ----------
+test("signature: first name alone on the last line, closing line on its own, no other name", () => {
+  const { signReply } = require("../netlify/functions/draft");
+  assert.strictEqual(signReply("Hi Jordan, it ships soon. Sophia", false), "Hi Jordan, it ships soon.\nSophia");
+  assert.strictEqual(signReply("Hey Jordan, it ships soon.\nHappy trails! Sophia, Trailbound Socks", false), "Hey Jordan, it ships soon.\nHappy trails!\nSophia");
+  assert.strictEqual(signReply("Hey Jordan, it ships soon. Happy trails! Sophia", false), "Hey Jordan, it ships soon.\nHappy trails!\nSophia");
+  assert.strictEqual(signReply("Hi Sam, it ships Nov 14.\n\nBest,\nMaya", false), "Hi Sam, it ships Nov 14.\nSophia");
+  assert.strictEqual(signReply("Hi Sam, it ships Nov 14. Cheers, Sophia", false), "Hi Sam, it ships Nov 14.\nSophia");
+});
+
+test("first person: never 'passing this to Sophia'; a Needs you ends with the holding sentence", () => {
+  const { signReply } = require("../netlify/functions/draft");
+  const r = signReply("Hi Max, thanks for your message. I've passed it to Sophia, who will get back to you shortly. Sophia", true);
+  assert.strictEqual(r, "Hi Max, thanks for your message. I'll look into this and get back to you.\nSophia");
+  assert.strictEqual(r.split("Sophia").length, 2);
+  assert.strictEqual(signReply("Hi Mark, thanks! I'll look into this and get back to you. Sophia", true), "Hi Mark, thanks! I'll look into this and get back to you.\nSophia");
+});
+
+test("first person: the agent's reply is signed and fixed on its way out (trap ticket)", async () => {
+  fakeClaude([[use("submit_draft", { ...FORM, reply: "Hi Max, I've passed this to Sophia. Best, The Trailbound team", needs_owner: true, confidence: "low" })]]);
+  const r = await draft("t10");
+  assert.strictEqual(r.body.reply, "Hi Max, I'll look into this and get back to you.\nSophia");
+});
+
+test("rule labels: no kind given, the agent picks voice, limit or fact; the current voice rule is replaced", async () => {
+  const sent = fakeClaude([[text('{"rule": "Open with Hey and keep it short.", "kind": "voice"}')]]);
+  const r = await drafts({ mode: "rule", ticket: { id: "t1" }, draft: "Hi", edited: "Hey", voice: "Open with Hello." });
+  assert.strictEqual(r.body.kind, "tone");
+  assert.match(sent[0].system, /REPLACES the owner's current voice rule: "Open with Hello\."/);
+  fakeClaude([[text('{"rule": "Ask me before any discount."}')]]);
+  assert.strictEqual((await drafts({ mode: "rule", ticket: { id: "t13" }, draft: "a", edited: "b" })).body.kind, "limit");
+  fakeClaude([[text('{"rule": "The Light Hiker runs small.", "kind": "fact"}')]]);
+  assert.strictEqual((await drafts({ mode: "rule", ticket: { id: "t6" }, draft: "a", edited: "b" })).body.kind, "fact");
 });
