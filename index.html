@@ -12,7 +12,7 @@
 <body class="bg-stone-50 text-stone-900 antialiased">
 <div id="root"></div>
 <script type="text/babel">
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 const TOPICS = {
   wismo: "Where's my order?",
@@ -231,6 +231,23 @@ function downloadEvents() {
   URL.revokeObjectURL(a.href);
 }
 
+// T-01 … T-15: each ticket's number, in the order of data/tickets.json. Shown before the customer's name.
+// Kept as a helper so the practice run can show the same numbers when it is built.
+const withRefs = (list) => list.map((t, i) => ({ ...t, ref: `T-${String(i + 1).padStart(2, "0")}` }));
+function Ref({ t }) {
+  return <span className="font-mono text-xs text-stone-500 mr-1.5">{t.ref}</span>;
+}
+
+// Screen 4 "Ready" rule: every ticket of the topic has been reviewed (approved as is or corrected),
+// so no "Needs you" is left waiting. Otherwise: "Review X more", X = tickets of the topic not reviewed yet.
+const isReviewed = (d) => !!d && (d.status === "approved" || d.status === "edited");
+function topicStatus(tickets, drafts, topic) {
+  const ts = tickets.filter((t) => t.topic === topic);
+  const left = ts.filter((t) => !isReviewed(drafts[t.id]));
+  const needsYouLeft = left.filter((t) => drafts[t.id] && drafts[t.id].needs_owner).length;
+  return { n: ts.length, left: left.length, needsYouLeft, ready: ts.length > 0 && left.length === 0 };
+}
+
 function Badge({ level }) {
   const [label, cls] = BADGE[level] || BADGE.medium;
   return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${cls}`}>{label}</span>;
@@ -263,7 +280,9 @@ function App() {
   const setGuide = (g) => { setGuideState(g); writeKey(GUIDE_KEY, g); };
   const [guideStart, setGuideStart] = useState(null);
   const [guideTime, setGuideTime] = useState(null); // seconds, shown once the 3 steps are done
-  const [showLibrary, setShowLibrary] = useState(false);
+  const [showHelp, setShowHelp] = useState(false); // the "Help & learn" panel
+  const startTop = useRef(null); // the "Start reviewing" button under screen 2's intro
+  const [startTopVisible, setStartTopVisible] = useState(true);
 
   // Checks the code 0.4 s after the visitor stops typing.
   useEffect(() => {
@@ -298,12 +317,20 @@ function App() {
       fetch("data/config.json").then((r) => r.json()).catch(() => ({})),
       fetch("data/faq.json").then((r) => r.json()).catch(() => []),
       fetch("data/resources.json").then((r) => r.json()).catch(() => []),
-    ]).then(([s, t, c, f, res]) => { setStore(s); setTickets(t); setConfig(c); setFaq(f); setResources(res); });
+    ]).then(([s, t, c, f, res]) => { setStore(s); setTickets(withRefs(t)); setConfig(c); setFaq(f); setResources(res); });
   }, []);
 
   // The guided review starts the first time the owner opens screen 3. Its clock starts there too.
   const guideOn = ["1", "2", "3"].includes(guide);
   useEffect(() => { if (step === 3 && guideOn && !guideStart) setGuideStart(Date.now()); }, [step, guideOn]);
+
+  // Screen 2: the bottom bar shows "Start reviewing" once the button at the top has scrolled out of view.
+  useEffect(() => {
+    if (step !== 2 || !startTop.current || !window.IntersectionObserver) { setStartTopVisible(true); return; }
+    const obs = new IntersectionObserver(([e]) => setStartTopVisible(e.isIntersecting));
+    obs.observe(startTop.current);
+    return () => obs.disconnect();
+  }, [step, !!store]);
 
   if (!store) return <p className="p-8">Loading your store…</p>;
 
@@ -443,9 +470,25 @@ function App() {
 
   function next() { if (idx < tickets.length - 1) setIdx(idx + 1); }
 
+  // The ticket that goes with the current step of the guided review: Jordan (T-01) at step 2, Mark (T-14) at step 3.
+  const guideTicketId = guide === "2" ? GUIDE_TICKETS.tone : guide === "3" ? GUIDE_TICKETS.limit : null;
+  const onGuideTicket = !!(tickets[idx] && tickets[idx].id === guideTicketId);
+  // Opening screen 3 ("Start reviewing" or the step bar): during steps 2 and 3 of the guided review it opens
+  // that step's ticket directly, even after a reload. Clicking a precise ticket on screen 2 still opens that one.
+  function startReview() {
+    const i = guideTicketId ? tickets.findIndex((t) => t.id === guideTicketId) : -1;
+    setIdx(i >= 0 ? i : 0); setStep(3);
+  }
+
   function handOver(topic) {
     setLive(topic);
     log({ type: "handover", topic });
+  }
+
+  // "Take it back": the topic goes back to draft, the owner reviews every reply again.
+  function takeBack() {
+    log({ type: "take_back", topic: live });
+    setLive(null);
   }
 
   return (
@@ -458,14 +501,15 @@ function App() {
         <div className="flex items-center gap-4 text-sm">
           <span>{reviewed}/{tickets.length} reviewed</span>
           <span>{rules.length} learned</span>
-          <span>{live ? `Live: ${TOPICS[live]}` : "Nothing live yet"}</span>
+          <span>{live ? `Live: ${TOPICS[live]}` : "No topic handed over yet"}</span>
           {fromBackup > 0 && <span title={"Why:\n" + backupWhy} className="text-xs px-2 py-0.5 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} from backup</span>}
+          <button onClick={() => setShowHelp(true)} className="px-3 py-1.5 rounded-lg border bg-white font-medium hover:border-stone-400">Help & learn</button>
         </div>
       </header>
 
       <nav className="flex gap-2 mb-6">
         {STEPS.map((s, i) => (
-          <button key={s} onClick={() => (i === 0 || Object.keys(drafts).length) && setStep(i + 1)}
+          <button key={s} onClick={() => (i === 0 || Object.keys(drafts).length) && (i === 2 && step !== 3 ? startReview() : setStep(i + 1))}
             className={`flex-1 text-sm py-2 rounded-lg border ${step === i + 1 ? "bg-stone-900 text-white" : "bg-white"}`}>
             {i + 1}. {s}
           </button>
@@ -493,7 +537,7 @@ function App() {
               <h2 className="font-medium mb-2">{TOPICS[k]}</h2>
               {tickets.filter((t) => t.topic === k).map((t) => (
                 <div key={t.id} className="bg-white border rounded-lg p-3 mb-2">
-                  <p className="text-sm font-medium">{t.customer} · {t.subject}</p>
+                  <p className="text-sm font-medium"><Ref t={t} />{t.customer} · {t.subject}</p>
                   <p className="text-sm text-stone-600">{t.body}</p>
                 </div>
               ))}
@@ -504,12 +548,13 @@ function App() {
 
       {step === 2 && (
         <section>
-          <p className="mb-4 text-stone-600">Here is what your agent would answer. Start with the ones marked “Needs you”.</p>
+          <p className="mb-3 text-stone-600">Here is what your agent would answer. Start with the ones marked “Needs you”.</p>
+          <button ref={startTop} onClick={startReview} className="w-full py-3 mb-4 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
           {byPriority.map((t) => (
             <button key={t.id} onClick={() => { setIdx(tickets.indexOf(t)); setStep(3); }}
               className="w-full text-left bg-white border rounded-lg p-3 mb-2 hover:border-stone-400">
               <div className="flex justify-between items-center mb-1">
-                <span className="text-sm font-medium">{t.customer} · {TOPICS[t.topic]}</span>
+                <span className="text-sm font-medium"><Ref t={t} />{t.customer} · {TOPICS[t.topic]}</span>
                 {drafts[t.id] ? (
                   <span title={drafts[t.id].why_backup ? "From backup: " + drafts[t.id].why_backup : ""}>
                     <Badge level={drafts[t.id].confidence} />
@@ -519,12 +564,28 @@ function App() {
               <p className="text-sm text-stone-600 line-clamp-2">{drafts[t.id] ? drafts[t.id].reply : "Your agent is checking your store for this one."}</p>
             </button>
           ))}
-          <div className="my-4"><ResourceCard r={resourcesAt(resources, "drafts")[0]} /></div>
-          <button onClick={() => { setIdx(0); setStep(3); }} className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
+          {!startTopVisible && (
+            <div className="fixed bottom-0 inset-x-0 z-20 bg-stone-50/95 border-t backdrop-blur">
+              <div className="max-w-5xl mx-auto px-6 py-3">
+                <button onClick={startReview} className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
+              </div>
+            </div>
+          )}
+          <div className="h-20" />
         </section>
       )}
 
-      {step === 3 && guideOn && (
+      {step === 3 && guideOn && guide !== "1" && !onGuideTicket && (
+        <div className="mb-4 flex items-center gap-3 text-xs px-3 py-2 rounded-lg border border-sky-200 bg-sky-50">
+          <span className="text-sky-900">Guided review · {guide}/3 · {GUIDE_TITLES[Number(guide) - 1]}</span>
+          <span className="flex-1" />
+          <button onClick={startReview} className="underline text-sky-900">
+            Back to {(tickets.find((t) => t.id === guideTicketId) || {}).customer} ({(tickets.find((t) => t.id === guideTicketId) || {}).ref})
+          </button>
+          <button onClick={() => goGuide("skipped")} className="underline text-stone-500">Skip for now</button>
+        </div>
+      )}
+      {step === 3 && guideOn && (guide === "1" || onGuideTicket) && (
         <Guide guide={guide} faq={faq} ownFaqText={ownFaqText} onSaveFaq={saveOwnFaq}
           help={resourcesAt(resources, "tone")}
           onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
@@ -550,20 +611,27 @@ function App() {
           onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
       )}
 
-      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver}
+      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack}
         next={resourcesAt(resources, "handover")[0]} />}
 
       <footer className="mt-10 text-xs text-stone-400 text-center">
         Usage is logged to improve this prototype.
         {" · "}<button onClick={resetDemo} className="underline hover:text-stone-600">Reset demo</button>
         {IS_ADMIN && <>{" · "}<button onClick={downloadEvents} className="underline hover:text-stone-600">Export JSON ({logged})</button></>}
-        {" · "}<button onClick={() => setShowLibrary(!showLibrary)} className="underline hover:text-stone-600">Learn more</button>
-        {showLibrary && (
-          <div className="mt-3 grid sm:grid-cols-3 gap-2 text-left text-stone-900">
-            {resourcesAt(resources, "library").map((r) => <ResourceCard key={r.id} r={r} />)}
-          </div>
-        )}
+        {" · "}<button onClick={() => setShowHelp(true)} className="underline hover:text-stone-600">Help & learn</button>
       </footer>
+
+      {showHelp && (
+        <div className="fixed inset-0 z-30 flex justify-end bg-stone-900/30" onClick={() => setShowHelp(false)}>
+          <aside className="w-full max-w-md h-full overflow-auto bg-stone-50 p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <p className="font-semibold">Help & learn</p>
+              <button onClick={() => setShowHelp(false)} className="px-2 py-1 rounded border text-sm bg-white">Close</button>
+            </div>
+            <div className="space-y-2">{resourcesAt(resources, "library").map((r) => <ResourceCard key={r.id} r={r} />)}</div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }
@@ -571,8 +639,8 @@ function App() {
 // kind = "tone" or "limit" when this ticket is a step of the guided review: the draft comes pre-edited
 // (still fully editable) and the rule written from it is of that kind.
 function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone }) {
-  const prefill = kind === "tone" && d.status === "draft" ? toneEdit(d.reply, owner)
-    : kind === "limit" && d.status === "draft" ? limitEdit(t, owner) : d.reply;
+  // Pre-filled every time the step opens its ticket, even if that ticket was already reviewed.
+  const prefill = kind === "tone" ? toneEdit(d.reply, owner) : kind === "limit" ? limitEdit(t, owner) : d.reply;
   const [text, setText] = useState(prefill);
   const changed = text.trim() !== d.reply.trim();
   const [ruleText, setRuleText] = useState("");
@@ -582,7 +650,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
       <div className="md:col-span-2">
         <p className="text-xs text-stone-500 mb-2">{pos} · {TOPICS[t.topic]}</p>
         <div className="bg-white border rounded-lg p-4 mb-3">
-          <p className="text-sm font-medium">{t.customer} wrote</p>
+          <p className="text-sm font-medium"><Ref t={t} />{t.customer} wrote</p>
           <p className="text-sm text-stone-700">{t.body}</p>
         </div>
         <div className="bg-white border rounded-lg p-4">
@@ -590,13 +658,13 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
             <p className="text-sm font-medium">Your agent's draft</p><Badge level={d.confidence} />
           </div>
           {d.needs_owner && <p className="text-xs text-rose-700 mb-2">{d.why || "This one needs your call."}</p>}
-          {kind && d.status === "draft" && (
+          {kind && !pending && (
             <p className="text-xs text-sky-800 mb-1">
               {kind === "tone" ? "We changed the greeting and the sign-off. Make it sound like you, then save." : "We rewrote it so the decision stays yours. Fix any fact, then save."}
             </p>
           )}
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
-            className={`w-full border rounded p-2 text-sm ${kind && d.status === "draft" ? "border-sky-400" : ""}`} />
+            className={`w-full border rounded p-2 text-sm ${kind && !pending ? "border-sky-400" : ""}`} />
           {d.plan && d.plan.length > 0 && (
             <div className="mt-2">
               <p className="text-xs font-medium text-stone-500 mb-1">What I checked</p>
@@ -646,30 +714,43 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
   );
 }
 
-function HandOver({ tickets, drafts, live, onHandOver, next }) {
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
     const edited = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "edited").length;
-    return { k, n: ts.length, ok, edited, score: ts.length ? ok / ts.length : 0 };
+    return { k, ok, edited, ...topicStatus(tickets, drafts, k) };
   });
-  const best = [...stats].filter((s) => s.n >= 2).sort((a, b) => b.score - a.score)[0];
   return (
     <section>
       <p className="mb-4 text-stone-600">Pick one topic your agent handles alone. Everything else stays in draft for you. You can undo anytime.</p>
       {stats.map((s) => (
-        <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 flex items-center justify-between ${live === s.k ? "border-emerald-600" : ""}`}>
-          <div>
-            <p className="font-medium">{TOPICS[s.k]} {best && best.k === s.k && <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>}</p>
-            <p className="text-sm text-stone-600">{s.ok} of {s.n} approved as is · {s.edited} corrected</p>
+        <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live === s.k ? "border-emerald-600" : ""}`}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="font-medium">{TOPICS[s.k]}{" "}
+                {s.ready
+                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>
+                  : <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">Review {s.left} more{s.needsYouLeft ? ` · ${s.needsYouLeft} Needs you` : ""}</span>}
+              </p>
+              <p className="text-sm text-stone-600">{s.ok} of {s.n} approved as is · {s.edited} corrected</p>
+            </div>
+            {live === s.k ? (
+              <div className="flex gap-2 shrink-0">
+                <span className="px-4 py-2 rounded text-sm bg-emerald-700 text-white">Agent answers alone</span>
+                <button onClick={onTakeBack} className="px-4 py-2 rounded text-sm border">Take it back</button>
+              </div>
+            ) : (
+              <button onClick={() => onHandOver(s.k)} className="shrink-0 px-4 py-2 rounded text-sm border">Hand it over</button>
+            )}
           </div>
-          <button onClick={() => onHandOver(live === s.k ? null : s.k)}
-            className={`px-4 py-2 rounded text-sm ${live === s.k ? "bg-emerald-700 text-white" : "border"}`}>
-            {live === s.k ? "Agent answers alone" : "Hand it over"}
-          </button>
+          {live === s.k && (
+            <p className="mt-2 text-sm text-emerald-900">
+              Congrats! Your trust made your agent autonomous on "{TOPICS[s.k]}". You still see every reply, and you can change or take it back anytime. Everything else waits for you.
+            </p>
+          )}
         </div>
       ))}
-      {live && <p className="mt-4 p-3 rounded-lg bg-emerald-50 text-sm">From now on, “{TOPICS[live]}” gets answered by your agent. Everything else waits for you.</p>}
       {live && <div className="mt-3"><ResourceCard r={next} /></div>}
     </section>
   );
