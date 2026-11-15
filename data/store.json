@@ -79,5 +79,31 @@
       "deliveredOn": "Nov 8",
       "total": "$48.00"
     }
+  },
+  "stock": {
+    "Cushion Crew": {
+      "Slate": {
+        "S": "available",
+        "M": "available",
+        "L": "available"
+      },
+      "Moss": {
+        "S": "out of stock",
+        "M": "available",
+        "L": "available"
+      }
+    },
+    "Light Hiker": {
+      "Slate": {
+        "S": "available",
+        "M": "available",
+        "L": "out of stock"
+      },
+      "Moss": {
+        "S": "available",
+        "M": "available",
+        "L": "available"
+      }
+    }
   }
 }

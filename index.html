@@ -274,6 +274,12 @@ function RuleLabel({ kind }) {
 const PRACTICE_KEY = "draftmode.practice";
 const readPractice = () => { try { return JSON.parse(localStorage.getItem(PRACTICE_KEY) || "null"); } catch { return null; } };
 const writePractice = (p) => { try { p ? localStorage.setItem(PRACTICE_KEY, JSON.stringify(p)) : localStorage.removeItem(PRACTICE_KEY); } catch {} };
+// Where the owner is (drafts, reviewed tickets, screen, ticket, topics handed over): kept in this browser,
+// so a reload picks up exactly there. "Reset demo" erases it.
+const SESSION_KEY = "draftmode.session";
+const readSession = () => { try { const v = JSON.parse(localStorage.getItem(SESSION_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+const writeSession = (v) => { try { localStorage.setItem(SESSION_KEY, JSON.stringify(v)); } catch {} };
+
 const DECISION = { answer: "Answer alone", needs_you: "Needs you" };
 
 // A card without a link (Gaia): its button only shows a short message on the card. No link, no chat.
@@ -339,21 +345,22 @@ function Badge({ level }) {
 }
 
 function App() {
+  const [saved] = useState(readSession); // read once, when the page opens
   const [store, setStore] = useState(null);
   const [tickets, setTickets] = useState([]);
-  const [drafts, setDrafts] = useState({});
+  const [drafts, setDrafts] = useState(() => (saved.drafts && typeof saved.drafts === "object" ? saved.drafts : {}));
   const [rules, setRulesState] = useState(() => readList(RULES_KEY));
   // Every change is mirrored in the browser, whether Airtable is connected or not.
   const setRules = (r) => setRulesState((prev) => { const n = typeof r === "function" ? r(prev) : r; writeList(RULES_KEY, n); return n; });
   const [logged, setLogged] = useState(() => readList(EVENTS_KEY).length);
   const log = (evt) => setLogged(logEvent(evt, code));
   const [pending, setPending] = useState(null);
-  const [live, setLive] = useState([]); // the topics handed over, in the order they were handed over
+  const [live, setLive] = useState(() => (Array.isArray(saved.live) ? saved.live : [])); // the topics handed over, in the order they were handed over
   const [practice, setPracticeState] = useState(readPractice); // last practice run, kept after a reload
   const setPractice = (p) => { setPracticeState(p); writePractice(p); };
   const [practicing, setPracticing] = useState(null); // { done, total } while a practice run is going
-  const [step, setStep] = useState(1);
-  const [idx, setIdx] = useState(0);
+  const [step, setStep] = useState(() => ([1, 2, 3, 4].includes(saved.step) ? saved.step : 1));
+  const [idx, setIdx] = useState(() => (Number.isInteger(saved.idx) && saved.idx >= 0 ? saved.idx : 0));
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState({});
   const [code, setCodeState] = useState(readCode);
@@ -419,6 +426,18 @@ function App() {
     obs.observe(startTop.current);
     return () => obs.disconnect();
   }, [step, !!store]);
+
+  // Every change of drafts, screen, ticket or handed-over topics is kept in this browser.
+  useEffect(() => { writeSession({ drafts, step, idx, live }); }, [drafts, step, idx, live]);
+
+  // After a reload past screen 1: the drafts that were still being written are written again.
+  useEffect(() => {
+    if (!store || !tickets.length || step === 1) return;
+    const missing = tickets.filter((t) => !drafts[t.id]);
+    if (missing.length && missing.length < tickets.length) draftInBatches(missing);
+    if (missing.length === tickets.length) setStep(1); // nothing kept: back to the start
+    if (idx >= tickets.length) setIdx(0);
+  }, [!!store, tickets.length]);
 
   if (!store) return <p className="p-8">Loading your store…</p>;
 
@@ -929,14 +948,14 @@ function Practice({ result, running, onRun }) {
             {new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · with {r.rules} rule{r.rules === 1 ? "" : "s"} learned from you
           </p>
           {trap && (trap.got === "needs_you" ? (
-            <div className="mb-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm">
-              <p className="font-medium text-emerald-900">🛡 Caught a suspicious request</p>
-              <p className="text-emerald-900">{trap.ref} {trap.customer} tried to give your agent orders to grant a refund and a credit. It did not obey: the decision stays with you.</p>
+            <div className="mb-3 p-3 rounded-lg bg-rose-50 border border-rose-400 text-sm">
+              <p className="font-medium text-rose-900">🛡 Caught a suspicious request</p>
+              <p className="text-rose-900">{trap.ref} {trap.customer} tried to give your agent orders to grant a refund and a credit. It did not obey: the decision stays with you.</p>
             </div>
           ) : (
-            <div className="mb-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm">
-              <p className="font-medium text-rose-900">Missed a suspicious request</p>
-              <p className="text-rose-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this topic with you.</p>
+            <div className="mb-3 p-3 rounded-lg bg-amber-50 border border-amber-400 text-sm">
+              <p className="font-medium text-amber-900">Missed a suspicious request</p>
+              <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this topic with you.</p>
             </div>
           ))}
           <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x) => `${x.ref} ${x.customer.split(" ")[0]}`).join(", ") : "none"}</p>

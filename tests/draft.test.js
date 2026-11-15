@@ -304,3 +304,45 @@ test("rule labels: no kind given, the agent picks voice, limit or fact; the curr
   fakeClaude([[text('{"rule": "The Light Hiker runs small.", "kind": "fact"}')]]);
   assert.strictEqual((await drafts({ mode: "rule", ticket: { id: "t6" }, draft: "a", edited: "b" })).body.kind, "fact");
 });
+
+// ---------- M5 test feedback: discount lock, today's date, stock ----------
+test("discount lock: every Discount codes ticket is Needs you, whatever the form says (Mark, t14)", async () => {
+  const tickets = require("../data/tickets.json");
+  for (const t of tickets.filter((x) => x.topic === "discount")) {
+    fakeClaude([[use("submit_draft", { ...FORM, reply: "Hi, here is the answer. Sophia", needs_owner: false, confidence: "high" })]]);
+    const r = await draft(t.id);
+    assert.strictEqual(r.body.needs_owner, true, t.id);
+    assert.strictEqual(r.body.confidence, "low", t.id);
+    assert.match(r.body.reply, /I'll look into this and get back to you\.\nSophia$/, t.id);
+  }
+  assert.match((await (fakeClaude([[use("submit_draft", { ...FORM, needs_owner: false })]]), draft("t14"))).body.why, /Discounts are always your call/);
+});
+
+test("today: the date goes with every ticket, in both ways of drafting", async () => {
+  const { today } = require("../netlify/functions/draft");
+  assert.strictEqual(today(new Date("2026-11-15T15:00:00Z")), "Sunday, November 15, 2026");
+  const sent = fakeClaude([[use("submit_draft", FORM)]]);
+  await draft("t9");
+  assert.match(sent[0].messages[0].content, new RegExp(`Today is ${today()}\\.`));
+  const sent2 = fakeClaude([[use("submit_draft", FORM)]]);
+  await drafts({ mode: "draft", light: true, ticket: { id: "t9" } });
+  assert.match(sent2[0].messages[0].content, /Today is /);
+});
+
+test("stock: the agent can check it, and Slate in S is available for Emma's swap (t9)", async () => {
+  const store = require("../data/store.json");
+  assert.strictEqual(store.stock["Light Hiker"].Slate.S, "available");
+  const sent = fakeClaude([
+    [use("lookup_order", { order_id: "#1036" }), use("check_stock", { product: "Light Hiker" })],
+    [use("submit_draft", { ...FORM, rules_applied: [] })],
+  ]);
+  const r = await draft("t9");
+  assert.ok(sent[0].tools.some((t) => t.name === "check_stock"));
+  assert.match(sent[1].messages.at(-1).content[1].content, /"S":"available"/);
+  assert.deepStrictEqual(r.body.checked, ["Checked order #1036", "Checked stock for Light Hiker"]);
+  assert.strictEqual(r.body.needs_owner, false);
+  // Light mode reads the stock of the product in the order by itself.
+  const sent2 = fakeClaude([[use("submit_draft", FORM)]]);
+  await drafts({ mode: "draft", light: true, ticket: { id: "t9" } });
+  assert.match(sent2[0].messages[0].content, /check_stock[\s\S]*Light Hiker/);
+});
