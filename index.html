@@ -461,7 +461,10 @@ function App() {
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], reply: text, status: "edited" } }));
     log({ type: "edit", ticketId: t.id, topic: t.topic, detail: text });
     let rule;
-    try { rule = (await callAgent({ mode: "rule", kind, ticket: t, draft: before, edited: text }, code.trim())).rule; }
+    try {
+      rule = (await callAgent({ mode: "rule", kind, ticket: t, draft: before, edited: text }, code.trim())).rule;
+      if (!rule || !String(rule).trim()) throw new Error("no rule"); // an empty answer uses the backup rule below
+    }
     catch {
       rule = kind === "tone" ? FALLBACK_RULE.tone(store.owner) : kind === "limit" ? FALLBACK_RULE.limit(t)
         : t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`;
@@ -539,6 +542,12 @@ function App() {
   }
 
   function next() { if (idx < tickets.length - 1) setIdx(idx + 1); }
+
+  // Screen 4 → screen 3 on the first ticket of this topic not reviewed yet (data/tickets.json order).
+  function openFirstToReview(topic) {
+    const i = tickets.findIndex((t) => t.topic === topic && !isReviewed(drafts[t.id]));
+    if (i >= 0) { setIdx(i); setStep(3); }
+  }
 
   // The ticket that goes with the current step of the guided review: Jordan (T-01) at step 2, Mark (T-14) at step 3.
   const guideTicketId = guide === "2" ? GUIDE_TICKETS.tone : guide === "3" ? GUIDE_TICKETS.limit : null;
@@ -686,10 +695,10 @@ function App() {
           kind={guide === "2" && tickets[idx].id === GUIDE_TICKETS.tone ? "tone" : guide === "3" && tickets[idx].id === GUIDE_TICKETS.limit ? "limit" : ""}
           owner={store.owner}
           onApprove={approve} onEdit={saveEdit} pending={pending} onKeep={keepRule} rules={rules} onForget={forgetRule}
-          onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
+          onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} allReviewed={reviewed === tickets.length} />
       )}
 
-      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack}
+      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack} onReview={openFirstToReview}
         ownerFirstName={store.ownerFirstName || String(store.owner || "").split(" ")[0]}
         next={resourcesAt(resources, "handover")[0]} />}
 
@@ -717,7 +726,7 @@ function App() {
 
 // kind = "tone" or "limit" when this ticket is a step of the guided review: the draft comes pre-edited
 // (still fully editable) and the rule written from it is of that kind.
-function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone }) {
+function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone, allReviewed }) {
   // Pre-filled every time the step opens its ticket, even if that ticket was already reviewed.
   const prefill = kind === "tone" ? toneEdit(d.reply, owner) : kind === "limit" ? limitEdit(t, owner) : d.reply;
   const [text, setText] = useState(prefill);
@@ -757,7 +766,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
           )}
           {pending ? (
             <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
-              <p className="text-sm mb-1">Your agent learned {pending.kind === "tone" ? "a tone rule" : pending.kind === "limit" ? "a limit" : "this"}. Say it your way if you like:</p>
+              <p className="text-sm mb-1">Your agent learned {pending.kind === "tone" ? "a rule about your voice" : pending.kind === "limit" ? "a limit" : "this"}. Say it your way if you like:</p>
               <textarea ref={ruleBox} value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={200} rows={2}
                 className="w-full border rounded px-2 py-1 text-sm font-medium bg-white resize-none overflow-hidden" />
               <div className="flex gap-2 mt-2">
@@ -778,7 +787,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
               <span className="flex-1" />
               <button onClick={onPrev} className="px-3 py-2 rounded border text-sm">Back</button>
               <button onClick={onNext} className="px-3 py-2 rounded border text-sm">Skip</button>
-              <button onClick={onDone} className="px-3 py-2 rounded border text-sm">I'm done</button>
+              <button onClick={onDone} className={`px-3 py-2 rounded text-sm ${allReviewed ? "bg-emerald-700 text-white" : "border"}`}>I'm done</button>
             </div>
           )}
         </div>
@@ -789,7 +798,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
         <ul className="space-y-2">
           {rules.map((r, i) => (
             <li key={r.id || r.at || i} className="text-sm border-l-2 border-amber-400 pl-2">
-              {r.kind && <span className="text-xs mr-1 px-1.5 rounded bg-amber-100 text-amber-800">{r.kind === "tone" ? "Tone" : "Limit"}</span>}
+              {r.kind && <span className="text-xs mr-1 px-1.5 rounded bg-amber-100 text-amber-800">{r.kind === "tone" ? "Your voice" : "Limit"}</span>}
               {r.text}{" "}
               <button onClick={() => onForget(r)} className="text-xs text-stone-400 underline hover:text-stone-600">Forget this</button>
             </li>
@@ -800,7 +809,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
   );
 }
 
-function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFirstName }) {
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -838,7 +847,9 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFi
           </div>
           {!live.includes(s.k) && (s.staysWithYou || !s.ready) && (
             <p className="mt-2 text-xs text-stone-600">
-              {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide." : `Review ${s.left} more first.`}
+              {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide." : (
+                <button onClick={() => onReview(s.k)} className="underline text-sky-800 hover:text-sky-900">Review {s.left} more first.</button>
+              )}
             </p>
           )}
           {live.includes(s.k) && (
@@ -864,10 +875,11 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, onReadLink, help, onNext, on
   const [linking, setLinking] = useState(false);
   const [link, setLink] = useState("");
   const [reading, setReading] = useState(false);
+  const [linkAdded, setLinkAdded] = useState(null); // answers added from the last link read
   async function readLink() {
     const url = link.trim();
     if (!url) return;
-    setReading(true); setFileNote("");
+    setReading(true); setFileNote(""); setLinkAdded(null);
     const r = await onReadLink(/^https?:\/\//i.test(url) ? url : "https://" + url);
     setReading(false);
     if (!r) { setFileNote("We couldn't read this page. Try pasting or uploading your FAQ instead"); return; }
@@ -875,6 +887,7 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, onReadLink, help, onNext, on
     const text = faqToText(items);
     setDraftText(text); setPasting(true);
     setSaved(onSaveFaq(text));
+    setLinkAdded(items.length);
     setFileNote(`Read from ${url.replace(/^https?:\/\//i, "").split("/")[0]}`);
   }
   async function uploadFile(file) {
@@ -928,8 +941,9 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, onReadLink, help, onNext, on
               <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Enter" && readLink()}
                 placeholder="yourstore.com/pages/faq" className="flex-1 border rounded px-2 py-1 text-sm bg-white" />
               <button onClick={readLink} disabled={reading || !link.trim()} className="px-3 py-1 rounded border bg-white text-sm disabled:opacity-40">
-                {reading ? "Reading…" : "Read this page"}
+                {reading ? "Reading…" : "Add these answers"}
               </button>
+              {linkAdded !== null && <span className="self-center text-sm text-emerald-800 whitespace-nowrap">✓ {linkAdded} answer{linkAdded > 1 ? "s" : ""} added</span>}
             </div>
           )}
           <input ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden"
