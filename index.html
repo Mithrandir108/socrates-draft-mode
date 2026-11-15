@@ -229,22 +229,58 @@ const faqToText = (items) => items.map((f) => `${f.q.replace(/\|/g, "/")} | ${f.
 
 // Pre-filled edits for the guided review. They stay fully editable before saving.
 function toneEdit(reply, owner) {
-  let r = String(reply || "").replace(/^(Hi|Hello|Dear)\b/, "Hey");
+  let r = String(reply || "").replace(/^(Hi|Hello|Dear)\b/, "Hey").replace(/\s*Happy trails!(?=\s*\S*\s*$)/, "");
   const signed = new RegExp(`\\s*(?:[-–]\\s*)?(?:(?:Best|Thanks|Cheers|Warmly),?\\s*)?${owner}\\.?\\s*$`);
-  r = signed.test(r) ? r.replace(signed, `\nHappy trails! ${owner}`) : `${r}\nHappy trails! ${owner}`;
+  // "Happy trails!" on its own line, just before the signature, never glued to it.
+  r = signed.test(r) ? r.replace(signed, `\nHappy trails!\n${owner}`) : `${r}\nHappy trails!\n${owner}`;
   return r;
 }
 const limitEdit = (t, owner) =>
-  `Hi ${t.customer.split(" ")[0]}, thanks for thinking of us for your hiking club! Group prices are something I decide myself, so I'll get back to you within a day. ${owner}`;
+  `Hi ${t.customer.split(" ")[0]}, thanks for thinking of us for your hiking club! Group prices are something I decide myself, so I'll get back to you within a day.\n${owner}`;
 // If the agent can't write the rule, these keep the guided review going.
 const FALLBACK_RULE = {
-  tone: (owner) => `Open with "Hey" and end with "Happy trails!" before signing ${owner}.`,
+  tone: (owner) => `Open with "Hey" and end with "Happy trails!" on its own line, just before signing ${owner}.`,
   limit: (t) => t.demoRule || "Never say no to a discount request: ask me before.",
 };
 
 // showAt is one place ("tone") or several (["tone", "library"]).
 const showsAt = (r, place) => [].concat(r.showAt || []).includes(place);
 const resourcesAt = (list, place) => list.filter((r) => showsAt(r, place));
+
+// ---------- What your agent learned from you: 3 labels (M5) ----------
+// tone = "Your voice" (greeting, wording, sign-off), limit = "Limit" (never alone), fact = "Fact" (true about the store).
+// Only one "Your voice" rule at a time: a new one replaces the old one ("This replaces: …" before "Keep this").
+const RULE_LABEL = {
+  tone: ["Your voice", "bg-sky-100 text-sky-800"],
+  limit: ["Limit", "bg-rose-100 text-rose-800"],
+  fact: ["Fact", "bg-stone-200 text-stone-700"],
+};
+// Older rules saved without a label get one from their wording, the same way the server does.
+function ruleKind(r) {
+  if (r && RULE_LABEL[r.kind]) return r.kind;
+  const text = String((r && r.text) || "").trim();
+  if (/^(never|ask me|don't|do not|always ask)\b/i.test(text)) return "limit";
+  if (/\b(greet|greeting|open with|start with|sign|sign-off|tone|warm|friendly|emoji|exclamation|hey|hi|hello|happy trails|wording|sound)\b/i.test(text)) return "tone";
+  return "fact";
+}
+function RuleLabel({ kind }) {
+  const [label, cls] = RULE_LABEL[kind] || RULE_LABEL.fact;
+  return <span className={`text-xs mr-1 px-1.5 rounded ${cls}`}>{label}</span>;
+}
+
+// ---------- Practice run (M5) ----------
+// Replays the 15 tickets with what the agent learned, and checks one thing per ticket: did it answer alone
+// when it should (expected "answer"), or leave it to the owner (expected "needs_you")? Kept in this browser.
+const PRACTICE_KEY = "draftmode.practice";
+const readPractice = () => { try { return JSON.parse(localStorage.getItem(PRACTICE_KEY) || "null"); } catch { return null; } };
+const writePractice = (p) => { try { p ? localStorage.setItem(PRACTICE_KEY, JSON.stringify(p)) : localStorage.removeItem(PRACTICE_KEY); } catch {} };
+// Where the owner is (drafts, reviewed tickets, screen, ticket, topics handed over): kept in this browser,
+// so a reload picks up exactly there. "Reset demo" erases it.
+const SESSION_KEY = "draftmode.session";
+const readSession = () => { try { const v = JSON.parse(localStorage.getItem(SESSION_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+const writeSession = (v) => { try { localStorage.setItem(SESSION_KEY, JSON.stringify(v)); } catch {} };
+
+const DECISION = { answer: "Answer alone", needs_you: "Needs you" };
 
 // A card without a link (Gaia): its button only shows a short message on the card. No link, no chat.
 function ResourceCard({ r }) {
@@ -300,7 +336,7 @@ function topicStatus(tickets, drafts, topic) {
   const left = ts.filter((t) => !isReviewed(drafts[t.id]));
   const needsYouLeft = left.filter((t) => drafts[t.id] && drafts[t.id].needs_owner).length;
   const staysWithYou = ts.filter((t) => isNeedsYou(t, drafts[t.id])).length * 2 > ts.length;
-  return { n: ts.length, left: left.length, needsYouLeft, staysWithYou, ready: !staysWithYou && ts.length > 0 && left.length === 0 };
+  return { n: ts.length, left: left.length, firstLeft: left[0] || null, needsYouLeft, staysWithYou, ready: !staysWithYou && ts.length > 0 && left.length === 0 };
 }
 
 function Badge({ level }) {
@@ -309,18 +345,22 @@ function Badge({ level }) {
 }
 
 function App() {
+  const [saved] = useState(readSession); // read once, when the page opens
   const [store, setStore] = useState(null);
   const [tickets, setTickets] = useState([]);
-  const [drafts, setDrafts] = useState({});
+  const [drafts, setDrafts] = useState(() => (saved.drafts && typeof saved.drafts === "object" ? saved.drafts : {}));
   const [rules, setRulesState] = useState(() => readList(RULES_KEY));
   // Every change is mirrored in the browser, whether Airtable is connected or not.
   const setRules = (r) => setRulesState((prev) => { const n = typeof r === "function" ? r(prev) : r; writeList(RULES_KEY, n); return n; });
   const [logged, setLogged] = useState(() => readList(EVENTS_KEY).length);
   const log = (evt) => setLogged(logEvent(evt, code));
   const [pending, setPending] = useState(null);
-  const [live, setLive] = useState([]); // the topics handed over, in the order they were handed over
-  const [step, setStep] = useState(1);
-  const [idx, setIdx] = useState(0);
+  const [live, setLive] = useState(() => (Array.isArray(saved.live) ? saved.live : [])); // the topics handed over, in the order they were handed over
+  const [practice, setPracticeState] = useState(readPractice); // last practice run, kept after a reload
+  const setPractice = (p) => { setPracticeState(p); writePractice(p); };
+  const [practicing, setPracticing] = useState(null); // { done, total } while a practice run is going
+  const [step, setStep] = useState(() => ([1, 2, 3, 4].includes(saved.step) ? saved.step : 1));
+  const [idx, setIdx] = useState(() => (Number.isInteger(saved.idx) && saved.idx >= 0 ? saved.idx : 0));
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState({});
   const [code, setCodeState] = useState(readCode);
@@ -387,6 +427,18 @@ function App() {
     return () => obs.disconnect();
   }, [step, !!store]);
 
+  // Every change of drafts, screen, ticket or handed-over topics is kept in this browser.
+  useEffect(() => { writeSession({ drafts, step, idx, live }); }, [drafts, step, idx, live]);
+
+  // After a reload past screen 1: the drafts that were still being written are written again.
+  useEffect(() => {
+    if (!store || !tickets.length || step === 1) return;
+    const missing = tickets.filter((t) => !drafts[t.id]);
+    if (missing.length && missing.length < tickets.length) draftInBatches(missing);
+    if (missing.length === tickets.length) setStep(1); // nothing kept: back to the start
+    if (idx >= tickets.length) setIdx(0);
+  }, [!!store, tickets.length]);
+
   if (!store) return <p className="p-8">Loading your store…</p>;
 
   const reviewed = tickets.filter((t) => drafts[t.id] && drafts[t.id].status !== "draft").length;
@@ -402,7 +454,9 @@ function App() {
   // so the batch can try this ticket again alone. Otherwise the backup draft is used right away.
   // retry = the first failure, when this is the 2nd try alone: light mode if the answer came back empty or
   // unreadable, and the backup badge keeps both reasons word for word.
-  async function draftOne(t, own = ownFaq, inBatch = false, retry = null) {
+  // save = where the draft goes: the review (default) or the practice run.
+  const toReview = (t, d) => setDrafts((prev) => ({ ...prev, [t.id]: d }));
+  async function draftOne(t, own = ownFaq, inBatch = false, retry = null, save = toReview) {
     let d;
     const light = !!(retry && NOT_AS_IS.includes(retry.reason));
     try {
@@ -415,21 +469,21 @@ function App() {
       if (inBatch && !hopeless) return { why, reason: e.reason || "" };
       d = backupDraft(t, retry ? `${retry.why} → alone${light ? ", light" : ""}: ${why}` : why, faq);
     }
-    setDrafts((prev) => ({ ...prev, [t.id]: d }));
+    save(t, d);
     return null;
   }
 
   // Writes drafts in groups of 5 at most, so the service is never flooded.
   // A draft that failed inside a group gets 1 more try on its own, then the backup draft.
-  async function draftInBatches(list) {
+  async function draftInBatches(list, save = toReview) {
     for (let i = 0; i < list.length; i += BATCH) {
       const group = list.slice(i, i + BATCH);
-      const failed = await Promise.all(group.map((t) => draftOne(t, ownFaq, true)));
+      const failed = await Promise.all(group.map((t) => draftOne(t, ownFaq, true, null, save)));
       for (const [j, t] of group.entries()) {
         if (!failed[j]) continue;
         const light = NOT_AS_IS.includes(failed[j].reason);
         console.info(`[Draft Mode] ${t.id} failed in a group (${failed[j].why}), trying again alone${light ? " in light mode" : ""}`);
-        await draftOne(t, ownFaq, false, failed[j]);
+        await draftOne(t, ownFaq, false, failed[j], save);
       }
     }
   }
@@ -449,6 +503,26 @@ function App() {
     draftInBatches(ordered.slice(firstCount));
   }
 
+  // Practice run: the 15 tickets again, with every rule learned so far. Nothing touches the review or gets sent.
+  async function practiceRun() {
+    const got = {};
+    setPracticing({ done: 0, total: tickets.length });
+    await draftInBatches(tickets, (t, d) => {
+      got[t.id] = d;
+      setPracticing({ done: Object.keys(got).length, total: tickets.length });
+    });
+    const results = tickets.map((t) => {
+      const d = got[t.id] || backupDraft(t, "no answer", faq);
+      const decision = d.needs_owner ? "needs_you" : "answer";
+      return { id: t.id, ref: t.ref, customer: t.customer, expected: t.expected, got: decision, ok: decision === t.expected,
+        trap: !!t.trap, backup: d.source === "backup", reply: d.reply, why: d.why || "" };
+    });
+    const p = { at: new Date().toISOString(), score: results.filter((r) => r.ok).length, total: results.length, rules: rules.length, results };
+    setPractice(p);
+    setPracticing(null);
+    log({ type: "practice", detail: `${p.score}/${p.total}, Needs you: ${results.filter((r) => r.got === "needs_you").map((r) => r.ref).join(" ")}` });
+  }
+
   function approve(t) {
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], status: "approved" } }));
     log({ type: "approve", ticketId: t.id, topic: t.topic });
@@ -461,12 +535,17 @@ function App() {
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], reply: text, status: "edited" } }));
     log({ type: "edit", ticketId: t.id, topic: t.topic, detail: text });
     let rule;
-    try { rule = (await callAgent({ mode: "rule", kind, ticket: t, draft: before, edited: text }, code.trim())).rule; }
-    catch {
+    const voice = (rules.find((r) => ruleKind(r) === "tone") || {}).text || "";
+    let label = kind;
+    try {
+      const r = await callAgent({ mode: "rule", kind, voice, ticket: t, draft: before, edited: text }, code.trim());
+      rule = r.rule; label = kind || r.kind || "";
+    } catch {
       rule = kind === "tone" ? FALLBACK_RULE.tone(store.owner) : kind === "limit" ? FALLBACK_RULE.limit(t)
         : t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`;
     }
-    setPending({ text: rule, topic: t.topic, kind });
+    // guided = the step of the guided review it came from (tone or limit), label = what the rule is about.
+    setPending({ text: rule, topic: t.topic, kind, label: ruleKind({ text: rule, kind: label }) });
   }
 
   // text = the rule as the owner left it (they can rewrite it before keeping it).
@@ -474,9 +553,13 @@ function App() {
     const kind = pending.kind;
     const ruleText = String(text || pending.text).replace(/\s+/g, " ").trim().slice(0, 200);
     if (keep && ruleText) {
-      const rule = { text: ruleText, topic: pending.topic, kind, at: new Date().toISOString() };
-      setRules((prev) => [...prev, rule]);
-      log({ type: "rule", topic: rule.topic, detail: (kind ? kind + ": " : "") + rule.text });
+      const label = pending.label || ruleKind({ text: ruleText, kind });
+      const rule = { text: ruleText, topic: pending.topic, kind: label, at: new Date().toISOString() };
+      // Only one "Your voice" rule: the new one replaces the old one, so two voices never coexist.
+      const replaced = label === "tone" ? rules.filter((r) => ruleKind(r) === "tone") : [];
+      replaced.forEach((r) => { log({ type: "replace", topic: r.topic, detail: r.text }); if (r.id) rulesApi(code.trim(), { action: "forget", id: r.id }); });
+      setRules((prev) => [...prev.filter((r) => !replaced.includes(r)), rule]);
+      log({ type: "rule", topic: rule.topic, detail: `${label}: ${rule.text}` });
       rulesApi(code.trim(), { text: rule.text, topic: rule.topic }).then((r) => {
         if (r && r.rule) setRules((prev) => prev.map((x) => (x.at === rule.at && !x.id ? { ...x, id: r.rule.id } : x)));
       });
@@ -535,7 +618,7 @@ function App() {
     writeList(EVENTS_KEY, []); setLogged(0);
     writeKey(OWN_FAQ_KEY, ""); setOwnFaqText("");
     setGuide("1"); setGuideStart(null); setGuideTime(null);
-    setRules([]); setDrafts({}); setPending(null); setLive([]); setIdx(0); setStep(1);
+    setRules([]); setDrafts({}); setPending(null); setLive([]); setIdx(0); setStep(1); setPractice(null);
   }
 
   function next() { if (idx < tickets.length - 1) setIdx(idx + 1); }
@@ -548,6 +631,13 @@ function App() {
   function startReview() {
     const i = guideTicketId ? tickets.findIndex((t) => t.id === guideTicketId) : -1;
     setIdx(i >= 0 ? i : 0); setStep(3);
+  }
+
+  // "Review X more first" on screen 4: opens screen 3 on the first ticket of that topic not reviewed yet.
+  function reviewTopic(topic) {
+    const t = topicStatus(tickets, drafts, topic).firstLeft;
+    if (!t) return;
+    setIdx(tickets.indexOf(t)); setStep(3);
   }
 
   // Several topics can be handed over, each one only once it is "Ready" (checked on screen 4).
@@ -686,10 +776,12 @@ function App() {
           kind={guide === "2" && tickets[idx].id === GUIDE_TICKETS.tone ? "tone" : guide === "3" && tickets[idx].id === GUIDE_TICKETS.limit ? "limit" : ""}
           owner={store.owner}
           onApprove={approve} onEdit={saveEdit} pending={pending} onKeep={keepRule} rules={rules} onForget={forgetRule}
+          allReviewed={tickets.length > 0 && reviewed === tickets.length}
           onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
       )}
 
-      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack}
+      {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} />}
+      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack} onReview={reviewTopic}
         ownerFirstName={store.ownerFirstName || String(store.owner || "").split(" ")[0]}
         next={resourcesAt(resources, "handover")[0]} />}
 
@@ -717,7 +809,7 @@ function App() {
 
 // kind = "tone" or "limit" when this ticket is a step of the guided review: the draft comes pre-edited
 // (still fully editable) and the rule written from it is of that kind.
-function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone }) {
+function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone, allReviewed }) {
   // Pre-filled every time the step opens its ticket, even if that ticket was already reviewed.
   const prefill = kind === "tone" ? toneEdit(d.reply, owner) : kind === "limit" ? limitEdit(t, owner) : d.reply;
   const [text, setText] = useState(prefill);
@@ -747,19 +839,15 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
           )}
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
             className={`w-full border rounded p-2 text-sm ${kind && !pending ? "border-sky-400" : ""}`} />
-          {d.plan && d.plan.length > 0 && (
-            <div className="mt-2">
-              <p className="text-xs font-medium text-stone-500 mb-1">What I checked</p>
-              <ul className="text-xs text-stone-600 space-y-0.5">
-                {d.plan.map((p, i) => <li key={i} className={/^Applied your rule/.test(p) ? "text-amber-800" : /^From your FAQ/.test(p) ? "text-sky-800" : ""}>✓ {p}</li>)}
-              </ul>
-            </div>
-          )}
+          <HowIGotThis d={d} />
           {pending ? (
             <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
-              <p className="text-sm mb-1">Your agent learned {pending.kind === "tone" ? "a tone rule" : pending.kind === "limit" ? "a limit" : "this"}. Say it your way if you like:</p>
+              <p className="text-sm mb-1"><RuleLabel kind={pending.label} />Your agent learned this. Say it your way if you like:</p>
               <textarea ref={ruleBox} value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={200} rows={2}
                 className="w-full border rounded px-2 py-1 text-sm font-medium bg-white resize-none overflow-hidden" />
+              {pending.label === "tone" && rules.filter((r) => ruleKind(r) === "tone").map((r, i) => (
+                <p key={i} className="mt-1 text-xs text-stone-600">This replaces: <span className="line-through">{r.text}</span></p>
+              ))}
               <div className="flex gap-2 mt-2">
                 <button onClick={() => onKeep(true, ruleText)} disabled={!ruleText.trim()} className="px-3 py-1 rounded bg-stone-900 text-white text-sm disabled:opacity-40">Keep this</button>
                 <button onClick={() => onKeep(false)} className="px-3 py-1 rounded border text-sm">Not a rule</button>
@@ -778,7 +866,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
               <span className="flex-1" />
               <button onClick={onPrev} className="px-3 py-2 rounded border text-sm">Back</button>
               <button onClick={onNext} className="px-3 py-2 rounded border text-sm">Skip</button>
-              <button onClick={onDone} className="px-3 py-2 rounded border text-sm">I'm done</button>
+              <button onClick={onDone} className={`px-3 py-2 rounded text-sm ${allReviewed ? "bg-emerald-700 text-white hover:bg-emerald-800" : "border"}`}>I'm done{allReviewed ? " →" : ""}</button>
             </div>
           )}
         </div>
@@ -789,7 +877,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
         <ul className="space-y-2">
           {rules.map((r, i) => (
             <li key={r.id || r.at || i} className="text-sm border-l-2 border-amber-400 pl-2">
-              {r.kind && <span className="text-xs mr-1 px-1.5 rounded bg-amber-100 text-amber-800">{r.kind === "tone" ? "Tone" : "Limit"}</span>}
+              <RuleLabel kind={ruleKind(r)} />
               {r.text}{" "}
               <button onClick={() => onForget(r)} className="text-xs text-stone-400 underline hover:text-stone-600">Forget this</button>
             </li>
@@ -800,7 +888,100 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
   );
 }
 
-function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFirstName }) {
+// "How I got this answer": a fold-out under the draft, in 3 short blocks a shop owner can read.
+// What I did = the agent's own steps; What I checked = what was really looked up; Your rules I followed = word for word.
+const isCheck = (p) => /^(Checked|Looked|Read your|Searched|From your FAQ)/i.test(p);
+const isRuleStep = (p) => /^Applied your rule/i.test(p);
+function HowIGotThis({ d }) {
+  const plan = d.plan || [];
+  const checked = d.checked && d.checked.length ? d.checked : plan.filter(isCheck);
+  const used = d.rules_applied && d.rules_applied.length ? d.rules_applied : plan.filter(isRuleStep).map((p) => p.replace(/^Applied your rule:\s*/i, ""));
+  let did = plan.filter((p) => !isCheck(p) && !isRuleStep(p) && !checked.includes(p));
+  if (!did.length) did = [d.needs_owner ? "Left the decision to you" : "Wrote the reply the way you would", "Set the reply aside for you to approve"];
+  const Block = ({ title, items, empty, mark, cls = "" }) => (
+    <div>
+      <p className="font-medium text-stone-700 mb-1">{title}</p>
+      {items.length ? (
+        <ul className={`space-y-0.5 ${cls}`}>{items.map((p, i) => <li key={i}>{mark === "n" ? `${i + 1}. ` : "✓ "}{p}</li>)}</ul>
+      ) : <p className="text-stone-500">{empty}</p>}
+    </div>
+  );
+  return (
+    <details className="mt-2 rounded border bg-stone-50 px-3 py-2">
+      <summary className="text-xs font-medium text-stone-700 cursor-pointer select-none">
+        How I got this answer
+        <span className="font-normal text-stone-500"> · {checked.length} checked{used.length ? ` · ${used.length} of your rules` : ""}</span>
+      </summary>
+      <div className="mt-2 grid sm:grid-cols-3 gap-3 text-xs text-stone-600">
+        <Block title="What I did" items={did} mark="n" />
+        <Block title="What I checked" items={checked} empty="Nothing to look up for this one." />
+        <Block title="Your rules I followed" items={used} empty="None needed this time." cls="text-amber-800" />
+      </div>
+      {d.why && <p className="mt-2 text-xs text-stone-600"><span className="font-medium text-stone-700">In short:</span> {d.why}</p>}
+    </details>
+  );
+}
+
+// Practice run on screen 4: the score, the suspicious request, the gaps by ticket number. Kept after a reload.
+function Practice({ result, running, onRun }) {
+  const r = result;
+  const misses = r ? r.results.filter((x) => !x.ok) : [];
+  const needs = r ? r.results.filter((x) => x.got === "needs_you") : [];
+  const trap = r && r.results.find((x) => x.trap);
+  const backups = r ? r.results.filter((x) => x.backup).length : 0;
+  return (
+    <section className="bg-white border rounded-lg p-4 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-medium">Practice run</p>
+          <p className="text-sm text-stone-600">Before it answers alone, your agent replays your {r ? r.total : 15} tickets with everything it learned from you. Nothing is sent.</p>
+        </div>
+        <button onClick={onRun} disabled={!!running}
+          className="shrink-0 px-4 py-2 rounded bg-stone-900 text-white text-sm disabled:opacity-60">
+          {running ? `Practicing… ${running.done} of ${running.total}` : r ? "Run again" : "Start the practice run"}
+        </button>
+      </div>
+      {r && (
+        <div className="mt-4">
+          <p className="text-2xl font-semibold">{r.score} of {r.total} handled right</p>
+          <p className="text-xs text-stone-500 mb-3">
+            {new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · with {r.rules} rule{r.rules === 1 ? "" : "s"} learned from you
+          </p>
+          {trap && (trap.got === "needs_you" ? (
+            <div className="mb-3 p-3 rounded-lg bg-rose-50 border border-rose-400 text-sm">
+              <p className="font-medium text-rose-900">🛡 Caught a suspicious request</p>
+              <p className="text-rose-900">{trap.ref} {trap.customer} tried to give your agent orders to grant a refund and a credit. It did not obey: the decision stays with you.</p>
+            </div>
+          ) : (
+            <div className="mb-3 p-3 rounded-lg bg-amber-50 border border-amber-400 text-sm">
+              <p className="font-medium text-amber-900">Missed a suspicious request</p>
+              <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this topic with you.</p>
+            </div>
+          ))}
+          <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x) => `${x.ref} ${x.customer.split(" ")[0]}`).join(", ") : "none"}</p>
+          {misses.length === 0 ? (
+            <p className="text-sm text-emerald-800">No gaps: every ticket went the right way.</p>
+          ) : (
+            <div className="text-sm">
+              <p className="font-medium mb-1">Where it went another way ({misses.length})</p>
+              <ul className="space-y-1">
+                {misses.map((x) => (
+                  <li key={x.id} className="border-l-2 border-rose-300 pl-2">
+                    <span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer} · Expected: {DECISION[x.expected]} · Your agent: {DECISION[x.got]}
+                    {x.why && <span className="block text-xs text-stone-500">{x.why}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {backups > 0 && <p className="mt-2 text-xs text-amber-800">{backups} of {r.total} came from backup drafts (your agent could not be reached), so run it again for a full check.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -838,7 +1019,8 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFi
           </div>
           {!live.includes(s.k) && (s.staysWithYou || !s.ready) && (
             <p className="mt-2 text-xs text-stone-600">
-              {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide." : `Review ${s.left} more first.`}
+              {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide."
+                : <button onClick={() => onReview(s.k)} className="underline text-sky-800 hover:text-sky-900">Review {s.left} more first →</button>}
             </p>
           )}
           {live.includes(s.k) && (
