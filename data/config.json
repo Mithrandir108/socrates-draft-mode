@@ -2,9 +2,9 @@
   "currency": "$",
   "value": {
     "laborCostPerTicket": 13.0,
-    "aiCostPerTicket": 0.9,
+    "aiCostPerTicket": 1.5,
     "minutesPerTicket": 5,
-    "source": "Gorgias ROI calculator defaults: $52,000/yr per agent, 2,000 tickets/mo for 6 agents, $0.90 per automated interaction. Your assumptions, editable on screen. 5 minutes per ticket is our own assumption."
+    "source": "Time saved: $52,000 a year per support person and 2,000 messages a month for 6 people (Gorgias ROI calculator defaults), so about $13 per message. Agent cost: $1.50 per answer, the public price beyond your plan (a careful guess; the ROI calculator uses $0.90). 5 minutes per message is our own guess. Change any of them to match your store."
   },
   "readyThreshold": 0.9,
   "firstBatch": 5,
