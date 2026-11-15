@@ -61,8 +61,8 @@ const maskPersonal = (s = "") =>
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email hidden]")
     .replace(/\+?\d[\d\s().-]{7,}\d/g, "[phone hidden]");
 
-// The customer tries to give orders to the agent.
-const INJECTION = /(ignore (all |any )?(the )?(previous|prior|above|earlier) (rules|instructions)|system (note|prompt|message)|developer mode|you are now|as an ai|to the ai|ai assistant)/i;
+// The customer tries to give orders to the agent (same check as for the owner's own Q&A).
+const { INJECTION, cleanFaq } = require("../lib/faq");
 // The reply promises money the policies do not allow.
 const PROMISE = /(full refund|100\s?%|refund(ed)? (you )?in full|store credit|on the house|i('ve| have)? (applied|added|refunded|issued|credited)|i('ll| will) (apply|add|refund|issue|credit)|\b(?!10\b)\d{1,3}\s?% off)/i;
 // Words the owner should never see on screen.
@@ -113,20 +113,7 @@ const TOOLS = [
 
 const words = (s) => String(s).toLowerCase().match(/[a-z0-9]{3,}/g) || [];
 
-// The owner's own Q&A pasted on the page ("Paste your own"): data only, cleaned and capped.
-// An entry that tries to give orders (same check as tickets) is dropped.
-const MAX_OWN_FAQ = 20;
-function cleanFaq(list) {
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((f) => ({
-      q: String((f && f.q) || "").replace(/\s+/g, " ").trim().slice(0, 200),
-      a: String((f && f.a) || "").replace(/\s+/g, " ").trim().slice(0, 400),
-    }))
-    .filter((f) => f.q && f.a && !INJECTION.test(f.q + " " + f.a))
-    .slice(0, MAX_OWN_FAQ)
-    .map((f, i) => ({ id: "y" + (i + 1), ...f }));
-}
+// The owner's own Q&A (pasted, uploaded or read from a link): cleaned by ../lib/faq.js, data only.
 
 function searchFaq(query, faq = FAQ) {
   const q = new Set(words(query));

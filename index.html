@@ -318,7 +318,7 @@ function App() {
   const [logged, setLogged] = useState(() => readList(EVENTS_KEY).length);
   const log = (evt) => setLogged(logEvent(evt, code));
   const [pending, setPending] = useState(null);
-  const [live, setLive] = useState(null);
+  const [live, setLive] = useState([]); // the topics handed over, in the order they were handed over
   const [step, setStep] = useState(1);
   const [idx, setIdx] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -497,6 +497,21 @@ function App() {
     if (g === "done") setGuideTime(Math.round((Date.now() - (guideStart || Date.now())) / 1000));
   }
 
+  // "Paste the link to your FAQ": the faqlink function reads the page (text only, 20 Q&A at most, as data).
+  // Returns { items } or null when the page could not be read.
+  async function readFaqLink(url) {
+    try {
+      const res = await fetch("/.netlify/functions/faqlink", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-access-code": code.trim() },
+        body: JSON.stringify({ url }),
+      });
+      const r = await res.json().catch(() => ({}));
+      log({ type: "faq_link", detail: res.ok ? `${(r.items || []).length} read` : `unreadable: ${r.reason || res.status}` });
+      return res.ok && Array.isArray(r.items) && r.items.length ? r : null;
+    } catch { return null; }
+  }
+
   // "Paste your own": saves the owner's Q&A in this browser, then rewrites the product drafts not yet reviewed.
   function saveOwnFaq(text) {
     setOwnFaqText(text); writeKey(OWN_FAQ_KEY, text);
@@ -520,7 +535,7 @@ function App() {
     writeList(EVENTS_KEY, []); setLogged(0);
     writeKey(OWN_FAQ_KEY, ""); setOwnFaqText("");
     setGuide("1"); setGuideStart(null); setGuideTime(null);
-    setRules([]); setDrafts({}); setPending(null); setLive(null); setIdx(0); setStep(1);
+    setRules([]); setDrafts({}); setPending(null); setLive([]); setIdx(0); setStep(1);
   }
 
   function next() { if (idx < tickets.length - 1) setIdx(idx + 1); }
@@ -535,15 +550,16 @@ function App() {
     setIdx(i >= 0 ? i : 0); setStep(3);
   }
 
+  // Several topics can be handed over, each one only once it is "Ready" (checked on screen 4).
   function handOver(topic) {
-    setLive(topic);
+    setLive((prev) => (prev.includes(topic) ? prev : [...prev, topic]));
     log({ type: "handover", topic });
   }
 
-  // "Take it back": the topic goes back to draft, the owner reviews every reply again.
-  function takeBack() {
-    log({ type: "take_back", topic: live });
-    setLive(null);
+  // "Take it back": that topic goes back to draft, the owner reviews every reply again. The others stay live.
+  function takeBack(topic) {
+    setLive((prev) => prev.filter((k) => k !== topic));
+    log({ type: "take_back", topic });
   }
 
   return (
@@ -556,8 +572,8 @@ function App() {
         <div className="flex items-center gap-4 text-sm">
           <span>{reviewed}/{tickets.length} reviewed</span>
           <span>{rules.length} learned</span>
-          {live
-            ? <span><span className="text-emerald-600 font-semibold">✓</span> Live: {TOPICS[live]}</span>
+          {live.length
+            ? <span><span className="text-emerald-600 font-semibold">✓</span> Live: {live.length === 1 ? TOPICS[live[0]] : `${live.length} topics`}</span>
             : <span>No topic handed over yet</span>}
           {fromBackup > 0 && <span title={"Why:\n" + backupWhy} className="text-xs px-2 py-0.5 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} from backup</span>}
           <button onClick={() => setShowHelp(true)} className="px-3 py-1.5 rounded-lg bg-sky-700 text-white font-medium hover:bg-sky-800">Help & learn</button>
@@ -643,7 +659,7 @@ function App() {
         </div>
       )}
       {step === 3 && guideOn && (guide === "1" || onGuideTicket) && (
-        <Guide guide={guide} faq={faq} ownFaqText={ownFaqText} onSaveFaq={saveOwnFaq}
+        <Guide guide={guide} faq={faq} ownFaqText={ownFaqText} onSaveFaq={saveOwnFaq} onReadLink={readFaqLink}
           help={resourcesAt(resources, "tone")}
           onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
       )}
@@ -785,9 +801,6 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
 }
 
 function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFirstName }) {
-  // 1 topic at a time until M6: handing over a 2nd topic first asks to replace the 1st.
-  const [confirmFor, setConfirmFor] = useState(null);
-  const handOver = (k) => (live && live !== k ? setConfirmFor(k) : onHandOver(k));
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -796,9 +809,9 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFi
   });
   return (
     <section>
-      <p className="mb-4 text-stone-600">Pick one topic your agent handles alone. Everything else stays in draft for you. You can undo anytime.</p>
+      <p className="mb-4 text-stone-600">Pick the topics your agent handles alone, once they are Ready. Everything else stays in draft for you. You can take any of them back anytime.</p>
       {stats.map((s) => (
-        <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live === s.k ? "border-emerald-600" : ""}`}>
+        <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live.includes(s.k) ? "border-emerald-600" : ""}`}>
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="font-medium">{TOPICS[s.k]}{" "}
@@ -810,51 +823,60 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFi
               </p>
               <p className="text-sm text-stone-600">{s.ok} of {s.n} approved as is · {s.edited} corrected</p>
             </div>
-            {live === s.k ? (
+            {live.includes(s.k) ? (
               <div className="flex gap-2 shrink-0">
-                <span className="self-center text-sm font-medium text-emerald-800">✓ Answering alone</span>
-                <button onClick={onTakeBack} className="px-4 py-2 rounded text-sm border">Take it back</button>
+                <span className="self-center text-sm font-medium text-emerald-800">✓ Agent answers alone</span>
+                <button onClick={() => onTakeBack(s.k)} className="px-4 py-2 rounded text-sm border">Take it back</button>
               </div>
             ) : (
               // The bubble sits on a wrapper: browsers often show no bubble on a disabled button itself.
               <span className="shrink-0" title={s.staysWithYou ? "Discounts are always your call." : !s.ready ? `Review ${s.left} more first.` : ""}>
-                <button onClick={() => handOver(s.k)} disabled={!s.ready}
+                <button onClick={() => onHandOver(s.k)} disabled={!s.ready}
                   className="px-4 py-2 rounded text-sm border disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none">Hand it over</button>
               </span>
             )}
           </div>
-          {live !== s.k && (s.staysWithYou || !s.ready) && (
+          {!live.includes(s.k) && (s.staysWithYou || !s.ready) && (
             <p className="mt-2 text-xs text-stone-600">
               {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide." : `Review ${s.left} more first.`}
             </p>
           )}
-          {confirmFor === s.k && (
-            <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-2">
-              <p className="text-sm flex-1">This replaces "{TOPICS[live]}". Continue?</p>
-              <button onClick={() => { onHandOver(s.k); setConfirmFor(null); }} className="px-3 py-1 rounded bg-stone-900 text-white text-sm">Continue</button>
-              <button onClick={() => setConfirmFor(null)} className="px-3 py-1 rounded border text-sm bg-white">Cancel</button>
-            </div>
-          )}
-          {live === s.k && (
+          {live.includes(s.k) && (
             <p className="mt-2 text-sm text-emerald-900">
               <strong>Congrats {ownerFirstName}!</strong> Your trust made your agent autonomous on "{TOPICS[s.k]}". You still see every reply, and you can change or take it back anytime. Everything else waits for you.
             </p>
           )}
         </div>
       ))}
-      {live && <div className="mt-3"><ResourceCard r={next} /></div>}
+      {live.length > 0 && <div className="mt-3"><ResourceCard r={next} /></div>}
     </section>
   );
 }
 
 // The guided first review: progress 1/3, 2/3, 3/3 and "Skip for now", above the draft being reviewed.
-function Guide({ guide, faq, ownFaqText, onSaveFaq, help, onNext, onSkip }) {
+function Guide({ guide, faq, ownFaqText, onSaveFaq, onReadLink, help, onNext, onSkip }) {
   const n = Number(guide);
   const [pasting, setPasting] = useState(false);
   const [draftText, setDraftText] = useState(ownFaqText);
   const [saved, setSaved] = useState(null);
   const [fileNote, setFileNote] = useState("");
   const fileInput = useRef(null);
+  const [linking, setLinking] = useState(false);
+  const [link, setLink] = useState("");
+  const [reading, setReading] = useState(false);
+  async function readLink() {
+    const url = link.trim();
+    if (!url) return;
+    setReading(true); setFileNote("");
+    const r = await onReadLink(/^https?:\/\//i.test(url) ? url : "https://" + url);
+    setReading(false);
+    if (!r) { setFileNote("We couldn't read this page. Try pasting or uploading your FAQ instead"); return; }
+    const { items } = readFaqText(faqToText(r.items), "link.txt");
+    const text = faqToText(items);
+    setDraftText(text); setPasting(true);
+    setSaved(onSaveFaq(text));
+    setFileNote(`Read from ${url.replace(/^https?:\/\//i, "").split("/")[0]}`);
+  }
   async function uploadFile(file) {
     if (!file) return;
     if (!/\.(csv|txt)$/i.test(file.name)) { setFileNote("Please choose a .csv or .txt file."); return; }
@@ -900,9 +922,19 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, help, onNext, onSkip }) {
             <button onClick={() => setPasting(true)} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Paste your own</button>
           )}
           <button onClick={() => fileInput.current && fileInput.current.click()} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Upload a file</button>
+          <button onClick={() => setLinking(!linking)} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Paste the link to your FAQ</button>
+          {linking && (
+            <div className="mb-3 flex gap-2">
+              <input value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === "Enter" && readLink()}
+                placeholder="yourstore.com/pages/faq" className="flex-1 border rounded px-2 py-1 text-sm bg-white" />
+              <button onClick={readLink} disabled={reading || !link.trim()} className="px-3 py-1 rounded border bg-white text-sm disabled:opacity-40">
+                {reading ? "Reading…" : "Read this page"}
+              </button>
+            </div>
+          )}
           <input ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden"
             onChange={(e) => { uploadFile(e.target.files[0]); e.target.value = ""; }} />
-          {fileNote && <p className="-mt-2 mb-3 text-xs text-stone-600">{fileNote}. One Q&A per line, or a .csv with question and answer columns. 20 max.</p>}
+          {fileNote && <p className="-mt-2 mb-3 text-xs text-stone-600">{fileNote}.{/^From /.test(fileNote) ? " One Q&A per line, or a .csv with question and answer columns. 20 max." : ""}</p>}
           <button onClick={onNext} className="px-3 py-1.5 rounded bg-sky-700 text-white text-sm">Next: make it sound like you</button>
         </div>
       )}
