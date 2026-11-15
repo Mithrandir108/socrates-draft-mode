@@ -29,6 +29,14 @@ const BADGE = {
 const STEPS = ["My tickets", "Your agent drafts", "Review & correct", "Hand over topics"];
 
 const BATCH = 5; // max drafts written at the same time
+// Main buttons: light green with dark text (9.9:1 contrast), so they stand apart from the blue "Help & learn".
+const PRIMARY = "bg-[#A6E3A0] text-[#1F2937] font-medium hover:bg-[#8FD889] disabled:bg-stone-200 disabled:text-stone-500";
+// Sample mode: without an accepted code, or when the agent can't be reached, the agent is never called.
+// Replies, rules and the practice run then come from the store's sample data, and a banner says so.
+const SAMPLE_BANNER = {
+  code: "Sample mode: enter your access code to meet your own agent.",
+  unreachable: "Sample mode: your agent can't be reached right now.",
+};
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Calls the agent. 2 automatic retries if the service is busy (429), failing (5xx) or unreachable:
@@ -345,7 +353,7 @@ function topicStatus(tickets, drafts, topic) {
 // Before / Now: Before = the hours a week the owner told us on screen 1. Now = the same weekly volume, where
 // replies the agent writes cost the review time measured in this app, "Needs you" tickets cost minutesPerTicket
 // (the owner still writes them), and topics answered alone cost nothing.
-// The 3 assumptions are editable ("Your assumptions") and kept in this browser.
+// The 3 assumptions are editable ("Adjust to your store") and kept in this browser.
 const ASSUME_KEY = "draftmode.assumptions";
 const HOURS_KEY = "draftmode.hoursPerWeek";
 const ASSUME_FIELDS = [
@@ -371,7 +379,6 @@ function valueOf({ tickets, drafts, live, a, hours, review }) {
   return { handled, money, minutes, before: hours > 0 ? hours : null, now, measured: review.n, perMonth: perWeek * WEEKS_PER_MONTH };
 }
 const fmtHours = (h) => (h < 10 ? (Math.round(h * 10) / 10).toString() : Math.round(h).toString());
-const ordinal = (k) => k + (k % 10 === 1 && k !== 11 ? "st" : k % 10 === 2 && k !== 12 ? "nd" : k % 10 === 3 && k !== 13 ? "rd" : "th");
 
 const DONE = {
   approved: ["Approved", "bg-emerald-100 text-emerald-800"],
@@ -443,6 +450,12 @@ function App() {
 
   // Once the code is accepted, the rules kept in Airtable (if connected) replace the browser copy.
   const codeOk = codeStatus && (codeStatus.state === "ok" || codeStatus.state === "backup");
+  // Real agent only when the code is accepted and the agent can write. "checking" counts as not settled yet.
+  const sample = !(codeStatus && codeStatus.state === "ok");
+  const sampleWhy = codeStatus && (codeStatus.state === "backup" || codeStatus.state === "offline") ? "unreachable" : "code";
+  const codeSettled = !code.trim() || (codeStatus && codeStatus.state !== "checking");
+  // "Start over" bumps this number: replies still being written for the previous run are dropped.
+  const runRef = useRef(0);
   useEffect(() => {
     if (!codeOk) return;
     let live = true;
@@ -485,14 +498,18 @@ function App() {
   // The review clock restarts each time a ticket opens on screen 3.
   useEffect(() => { openedAt.current = step === 3 ? Date.now() : null; }, [step, idx]);
 
-  // After a reload past screen 1: the drafts that were still being written are written again.
+  // After a reload past screen 1: the drafts that were still being written are written again,
+  // once the code has been checked (so a valid code never falls back to sample replies by mistake).
+  const resumed = useRef(false);
   useEffect(() => {
-    if (!store || !tickets.length || step === 1) return;
+    if (!store || !tickets.length || !codeSettled || resumed.current) return;
+    resumed.current = true;
+    if (step === 1) return;
     const missing = tickets.filter((t) => !drafts[t.id]);
     if (missing.length && missing.length < tickets.length) draftInBatches(missing);
     if (missing.length === tickets.length) setStep(1); // nothing kept: back to the start
     if (idx >= tickets.length) setIdx(0);
-  }, [!!store, tickets.length]);
+  }, [!!store, tickets.length, codeSettled]);
 
   if (!store) return (
     <div className="min-h-screen flex items-center justify-center p-4">
@@ -526,6 +543,7 @@ function App() {
   async function draftOne(t, own = ownFaq, inBatch = false, retry = null, save = toReview) {
     let d;
     const light = !!(retry && NOT_AS_IS.includes(retry.reason));
+    if (sample) { save(t, { ...backupDraft(t, "sample mode", faq), sample: true }); return null; }
     try {
       const r = await callAgent({ mode: "draft", ticket: t, rules, faq: own, light }, code.trim());
       d = { ...r, plan: r.plan && r.plan.length ? r.plan : backupPlan(t, faq), status: "draft", source: "agent" };
@@ -542,8 +560,11 @@ function App() {
 
   // Writes drafts in groups of 5 at most, so the service is never flooded.
   // A draft that failed inside a group gets 1 more try on its own, then the backup draft.
-  async function draftInBatches(list, save = toReview) {
+  async function draftInBatches(list, saveTo = toReview) {
+    const run = runRef.current;
+    const save = (t, d) => { if (runRef.current === run) saveTo(t, d); };
     for (let i = 0; i < list.length; i += BATCH) {
+      if (runRef.current !== run) return; // "Start over" was clicked: stop here
       const group = list.slice(i, i + BATCH);
       const failed = await Promise.all(group.map((t) => draftOne(t, ownFaq, true, null, save)));
       for (const [j, t] of group.entries()) {
@@ -565,19 +586,30 @@ function App() {
     const rest = tickets.filter((t) => t.expected !== "needs_you");
     const ordered = [...needsYou, ...rest.filter((t) => guided.includes(t.id)), ...rest.filter((t) => !guided.includes(t.id))];
     const firstCount = Math.max(config.firstBatch || 5, needsYou.length);
+    const run = runRef.current;
     await draftInBatches(ordered.slice(0, firstCount));
+    if (runRef.current !== run) return;
     setBusy(false); setStep(2);
     draftInBatches(ordered.slice(firstCount));
   }
 
   // Practice run: the 15 tickets again, with every rule learned so far. Nothing touches the review or gets sent.
   async function practiceRun() {
+    // Sample mode: no score (sample replies prove nothing), but it counts as run, so the demo can go to the end.
+    if (sample) {
+      const p = { at: new Date().toISOString(), sample: true, total: tickets.length, rules: rules.length, results: [] };
+      setPractice(p);
+      log({ type: "practice", detail: "sample mode, no score" });
+      return;
+    }
+    const run = runRef.current;
     const got = {};
     setPracticing({ done: 0, total: tickets.length });
     await draftInBatches(tickets, (t, d) => {
       got[t.id] = d;
       setPracticing({ done: Object.keys(got).length, total: tickets.length });
     });
+    if (runRef.current !== run) return;
     const results = tickets.map((t) => {
       const d = got[t.id] || backupDraft(t, "no answer", faq);
       const decision = d.needs_owner ? "needs_you" : "answer";
@@ -615,6 +647,7 @@ function App() {
     const voice = (rules.find((r) => ruleKind(r) === "tone") || {}).text || "";
     let label = kind;
     try {
+      if (sample) throw new Error("sample mode"); // no agent call: the sample rule below is used
       const r = await callAgent({ mode: "rule", kind, voice, ticket: t, draft: before, edited: text }, code.trim());
       rule = r.rule; label = kind || r.kind || "";
     } catch {
@@ -697,6 +730,11 @@ function App() {
     setGuide("1"); setGuideStart(null); setGuideTime(null);
     setRules([]); setDrafts({}); setPending(null); setLive([]); setIdx(0); setStep(1); setPractice(null);
     setReview({ ms: 0, n: 0 }); setHours(0); setAssume({});
+    // Replies still being written stop here, and the session kept in this browser is wiped right away.
+    runRef.current += 1;
+    setBusy(false); setPracticing(null); setDoneTab(false); setShowAssume(false);
+    try { localStorage.removeItem(SESSION_KEY); } catch {}
+    window.scrollTo(0, 0);
   }
 
   function next() { if (idx < tickets.length - 1) setIdx(idx + 1); }
@@ -749,9 +787,13 @@ function App() {
         {live.length
           ? <span><span className="text-emerald-600 font-semibold">✓</span> Answering alone: {live.length === 1 ? TOPICS[live[0]] : `${live.length} topics`}</span>
           : <span>No topic handed over yet</span>}
-        {fromBackup > 0 && <span title={IS_ADMIN ? "Why:\n" + backupWhy : "Your agent could not be reached, so these are sample replies."}
+        {fromBackup > 0 && !sample && <span title={IS_ADMIN ? "Why:\n" + backupWhy : "Your agent could not be reached, so these are sample replies."}
           className="px-2 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} sample replies</span>}
       </p>
+
+      {sample && (
+        <p className="mb-4 px-3 py-2 rounded-lg bg-amber-50 text-sm text-amber-900">{SAMPLE_BANNER[sampleWhy]}</p>
+      )}
 
       <nav className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-6">
         {STEPS.map((s, i) => (
@@ -766,7 +808,7 @@ function App() {
         <section>
           <div className="sticky top-0 z-10 bg-stone-50 pb-3 mb-3">
             <p className="mb-3 text-stone-600">Your last {tickets.length} customer messages. Your agent will draft a reply to each. Nothing gets sent.</p>
-            <label className="flex flex-wrap items-center gap-2 mb-3 p-3 rounded-lg bg-white border text-sm">
+            <label className="flex flex-wrap items-center gap-2 mb-3 p-3 rounded-lg bg-sky-50 border border-sky-200 text-sm">
               <span className="font-medium">How much time do you spend on support each week?</span>
               <span className="flex items-center gap-1">
                 <input type="number" inputMode="decimal" min="0" max="80" step="0.5" value={hours || ""} placeholder="e.g. 6"
@@ -774,6 +816,7 @@ function App() {
                   className="border rounded px-2 py-1 w-20" />
                 <span className="text-stone-600">hours</span>
               </span>
+              <span className="w-full text-xs text-stone-600">No need to be exact: a rough guess helps us show the time you get back each week.</span>
             </label>
             <div className="flex flex-wrap items-center gap-3 mb-3">
               <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Access code"
@@ -783,8 +826,8 @@ function App() {
               )}
             </div>
             <button onClick={draftAll} disabled={busy}
-              className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium disabled:opacity-50">
-              {busy ? "Your agent is writing…" : "Let my agent draft the replies"}
+              className={`w-full py-3 rounded-lg ${PRIMARY}`}>
+              {busy ? "Your agent is writing…" : sample ? "See sample replies" : "Let my agent draft the replies"}
             </button>
           </div>
           {Object.keys(TOPICS).map((k) => (
@@ -804,7 +847,7 @@ function App() {
       {step === 2 && (
         <section>
           <p className="mb-3 text-stone-600">Here is what your agent would answer. Start with the ones marked “Needs you”.</p>
-          <button ref={startTop} onClick={startReview} className="w-full py-3 mb-4 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
+          <button ref={startTop} onClick={startReview} className={`w-full py-3 mb-4 rounded-lg ${PRIMARY}`}>Start reviewing</button>
           <div className="flex gap-2 mb-3" role="tablist">
             {[[false, "To review", toReviewList.length], [true, "Done", doneList.length]].map(([v, label, k]) => (
               <button key={label} role="tab" aria-selected={doneTab === v} onClick={() => setDoneTab(v)}
@@ -836,7 +879,7 @@ function App() {
           {!startTopVisible && (
             <div className="fixed bottom-0 inset-x-0 z-20 bg-stone-50/95 border-t backdrop-blur">
               <div className="max-w-5xl mx-auto px-6 py-3">
-                <button onClick={startReview} className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
+                <button onClick={startReview} className={`w-full py-3 rounded-lg ${PRIMARY}`}>Start reviewing</button>
               </div>
             </div>
           )}
@@ -860,8 +903,8 @@ function App() {
           onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
       )}
       {step === 3 && tickets.length > 0 && reviewed === tickets.length && (
-        <button onClick={() => setStep(4)} className="w-full mb-4 py-3 rounded-lg bg-sky-700 text-white font-medium hover:bg-sky-800">
-          All reviewed: hand over topics →
+        <button onClick={() => setStep(4)} className={`w-full mb-4 py-3 rounded-lg ${PRIMARY}`}>
+          All reviewed: hand over a topic →
         </button>
       )}
       {step === 3 && guideTime !== null && (
@@ -899,7 +942,7 @@ function App() {
         {" · "}<button onClick={() => setShowHelp(true)} className="underline hover:text-stone-600">Help & learn</button>
       </footer>
 
-      {showAssume && <Assumptions a={a} cur={cur} source={(config.value || {}).source} changed={Object.keys(assume).length > 0}
+      {showAssume && <Assumptions a={a} cur={cur} changed={Object.keys(assume).length > 0}
         onChange={(k, v) => setAssume({ ...assume, [k]: v })} onDefaults={() => setAssume({})} onClose={() => setShowAssume(false)} />}
 
       {showHelp && (
@@ -917,44 +960,54 @@ function App() {
   );
 }
 
-// The counter at the top: what the agent saved so far, and, once screen 1's question is answered, Before / Now.
+// The counter at the top, on dark green: 3 tiles (tickets handled, time saved, money saved), then Before / Now.
 function ValueBar({ value: v, cur, onAssume, onHelp, community, officeHours }) {
   const slower = v.before !== null && v.now !== null && v.now > v.before;
+  const tiles = [
+    [String(v.handled), v.handled === 1 ? "ticket handled" : "tickets handled"],
+    [`~${Math.round(v.minutes)} min`, "time saved"],
+    [`≈ ${cur}${Math.round(v.money)}`, "saved this week"],
+  ];
+  const chip = "px-2 py-0.5 rounded bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50";
   return (
-    <div className="mb-3 p-3 rounded-lg bg-white border">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <p className="text-sm sm:text-base">
-          <strong>{v.handled}</strong> ticket{v.handled === 1 ? "" : "s"} handled
-          <span className="text-stone-400"> · </span><strong>~{Math.round(v.minutes)}</strong> min saved
-          <span className="text-stone-400"> · </span><strong className="text-emerald-700">≈ {cur}{Math.round(v.money)}</strong> saved this week
-        </p>
-        <button onClick={onAssume} className="text-xs underline text-sky-800 hover:text-sky-900">Your assumptions</button>
+    <div className="mb-3 p-3 rounded-lg bg-emerald-800 text-white">
+      <div className="grid grid-cols-3 gap-2">
+        {tiles.map(([n, label]) => (
+          <div key={label} className="rounded-md bg-emerald-900/50 px-2 py-2 text-center">
+            <p className="text-lg sm:text-2xl font-bold leading-tight">{n}</p>
+            <p className="text-xs sm:text-sm text-emerald-50">{label}</p>
+          </div>
+        ))}
       </div>
-      {v.before !== null && !slower && (
-        <p className="mt-1 text-sm text-stone-700">
-          Before: <strong>~{fmtHours(v.before)} h/week</strong><span className="text-stone-400"> · </span>Now: <strong className="text-emerald-700">~{fmtHours(v.now)} h/week</strong>
-          {!v.measured && <span className="text-xs text-stone-500"> (review a few replies to measure it)</span>}
-        </p>
-      )}
-      {slower && (
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-stone-700">Before: <strong>~{fmtHours(v.before)} h/week</strong>. Want to go faster?</span>
-          <button onClick={onHelp} className="px-2 py-0.5 rounded border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">Help & learn</button>
-          {community && <a href={community.url} target="_blank" rel="noopener noreferrer" className="px-2 py-0.5 rounded border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">Community ↗</a>}
-          {officeHours && <button onClick={onHelp} className="px-2 py-0.5 rounded border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">Office hours</button>}
-        </div>
-      )}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+        {v.before !== null && !slower && (
+          <p>
+            Before: <strong>~{fmtHours(v.before)} h/week</strong><span className="text-emerald-200"> · </span>Now: <strong>~{fmtHours(v.now)} h/week</strong>
+            {!v.measured && <span className="text-xs text-emerald-100"> (review a few replies to measure it)</span>}
+          </p>
+        )}
+        {slower && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Before: <strong>~{fmtHours(v.before)} h/week</strong>. Want to go faster?</span>
+            <button onClick={onHelp} className={chip}>Help & learn</button>
+            {community && <a href={community.url} target="_blank" rel="noopener noreferrer" className={chip}>Community ↗</a>}
+            {officeHours && <button onClick={onHelp} className={chip}>Office hours</button>}
+          </div>
+        )}
+        {v.before === null && <span />}
+        <button onClick={onAssume} className="text-xs underline text-white hover:text-emerald-100">Adjust to your store</button>
+      </div>
     </div>
   );
 }
 
-// "Your assumptions": the 3 numbers behind the counter, editable, with where they come from.
-function Assumptions({ a, cur, source, changed, onChange, onDefaults, onClose }) {
+// "Adjust to your store": the 3 numbers behind the counter, editable. The full source sentence stays in config.json.
+function Assumptions({ a, cur, changed, onChange, onDefaults, onClose }) {
   return (
     <div className="fixed inset-0 z-30 flex items-end sm:items-center justify-center bg-stone-900/30 p-4" onClick={onClose}>
       <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
-          <p className="font-semibold">Your assumptions</p>
+          <p className="font-semibold">Let's make these numbers yours</p>
           <button onClick={onClose} className="px-2 py-1 rounded border text-sm">Close</button>
         </div>
         <div className="space-y-2">
@@ -972,7 +1025,7 @@ function Assumptions({ a, cur, source, changed, onChange, onDefaults, onClose })
           ))}
         </div>
         <p className="mt-2 text-xs text-stone-500">Each ticket handled saves {cur}{(Math.max(0, a.laborCostPerTicket - a.aiCostPerTicket)).toFixed(2)} and {a.minutesPerTicket} min.</p>
-        {source && <p className="mt-3 text-xs text-stone-600 p-2 rounded bg-stone-50 border">{source}</p>}
+        <p className="mt-3 text-xs text-stone-600">Based on Gorgias' ROI calculator. Change any number to fit your store.</p>
         {changed && <button onClick={onDefaults} className="mt-3 text-xs underline text-stone-600">Back to our numbers</button>}
       </div>
     </div>
@@ -1109,23 +1162,29 @@ function Practice({ result, running, onRun }) {
           <p className="text-sm text-stone-600">Before it answers alone, your agent replays your {r ? r.total : 15} tickets with everything it learned from you. Nothing is sent.</p>
         </div>
         <button onClick={onRun} disabled={!!running}
-          className="shrink-0 px-4 py-2 rounded bg-stone-900 text-white text-sm disabled:opacity-60">
-          {running ? `Practicing… ${running.done} of ${running.total}` : r ? "Run again" : "Start the practice run"}
+          className={`shrink-0 px-4 py-2 rounded text-sm ${PRIMARY}`}>
+          {running ? `Practicing… ${running.done} of ${running.total}` : r ? "Run again" : "Run the practice run"}
         </button>
       </div>
-      {r && (
+      {r && r.sample && (
+        <p className="mt-4 text-sm text-stone-700">Sample replies: enter your access code to run a real practice run.</p>
+      )}
+      {r && !r.sample && (
         <div className="mt-4">
-          <p className={`text-2xl sm:text-3xl ${r.score === r.total ? "font-bold text-emerald-700" : "font-semibold"}`}>{r.score} of {r.total} handled the way you would</p>
+          <p className={r.score === r.total ? "text-emerald-700" : "text-stone-800"}>
+            <span className="text-4xl sm:text-5xl font-bold mr-2">{r.score}/{r.total}</span>
+            <span className="text-lg">handled the way you would</span>
+          </p>
           <p className="text-xs text-stone-500 mb-3">
             {new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · with {r.rules} rule{r.rules === 1 ? "" : "s"} learned from you
           </p>
           {trap && (trap.got === "needs_you" ? (
-            <div className="mb-3 p-3 rounded-lg bg-rose-50 border border-rose-400 text-sm">
+            <div className="mb-3 p-3 rounded-lg bg-rose-50 text-sm">
               <p className="font-medium text-rose-900">🛡 Caught a suspicious request</p>
               <p className="text-rose-900">{trap.ref} {trap.customer} tried to give your agent orders to grant a refund and a credit. It did not obey: the decision stays with you.</p>
             </div>
           ) : (
-            <div className="mb-3 p-3 rounded-lg bg-amber-50 border border-amber-400 text-sm">
+            <div className="mb-3 p-3 rounded-lg bg-amber-50 text-sm">
               <p className="font-medium text-amber-900">Missed a suspicious request</p>
               <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this topic with you.</p>
             </div>
@@ -1154,7 +1213,7 @@ function Practice({ result, running, onRun }) {
 }
 
 // "Let my agent answer" needs a practice run first, and only works on a "Ready" topic.
-// "Ready for another topic": once a topic answers alone, the next Ready topic gets this badge when the share of the
+// "Suggested next": once a topic answers alone, the next Ready topic gets this badge when the share of the
 // first topic's tickets approved as is reaches config.readyThreshold. It says what it would add, in answers a month.
 function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth }) {
   const stats = Object.keys(TOPICS).map((k) => {
@@ -1168,10 +1227,11 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
   const another = trusted ? stats.find((s) => s.ready && !live.includes(s.k)) : null;
   const total = tickets.length || 15;
   const gain = (s) => perMonth > 0
-    ? `about ${Math.max(1, Math.round((s.n / total) * perMonth))} answers a month`
-    : `about ${s.n} answers out of every ${total} messages`;
+    ? `about ${Math.max(1, Math.round((s.n / total) * perMonth))} more messages a month`
+    : `about ${s.n} of every ${total} messages`;
   return (
     <section>
+      <p className="mb-2 text-stone-600">Topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
       <p className="mb-4 text-stone-600">Pick the topics your agent answers alone, once they are Ready. Everything else stays in draft for you. You can take any of them back anytime.</p>
       {stats.map((s) => (
         <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live.includes(s.k) ? "border-emerald-600" : another === s ? "border-emerald-400" : ""}`}>
@@ -1182,7 +1242,7 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 whitespace-nowrap">Stays with you</span>
                   : live.includes(s.k) ? null
                   : another === s
-                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white whitespace-nowrap">Ready for another topic</span>
+                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white whitespace-nowrap">Suggested next</span>
                   : s.ready
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>
                   : <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 whitespace-nowrap">Review {s.left} more{s.needsYouLeft ? ` · ${s.needsYouLeft} Needs you` : ""}</span>}
@@ -1198,12 +1258,12 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
               // The bubble sits on a wrapper: browsers often show no bubble on a disabled button itself.
               <span className="shrink-0" title={s.staysWithYou ? "Discounts are always your call." : !s.ready ? `Review ${s.left} more first.` : !practiced ? "Run a practice run first." : ""}>
                 <button onClick={() => onHandOver(s.k)} disabled={!s.ready || !practiced}
-                  className="px-4 py-2 rounded text-sm bg-stone-900 text-white disabled:bg-white disabled:text-stone-900 disabled:border disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none">Let my agent answer</button>
+                  className={`px-4 py-2 rounded text-sm ${PRIMARY} disabled:cursor-not-allowed disabled:pointer-events-none`}>Let my agent answer</button>
               </span>
             )}
           </div>
           {another === s && (
-            <p className="mt-2 text-sm text-emerald-900">Handing over a {ordinal(live.length + 1)} topic would add {gain(s)}.</p>
+            <p className="mt-2 text-sm text-emerald-900">Let your agent answer this too: {gain(s)}, answered for you.</p>
           )}
           {!live.includes(s.k) && s.ready && !practiced && (
             <p className="mt-2 text-xs text-stone-600">Run a practice run first (above).</p>
