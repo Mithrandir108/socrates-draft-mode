@@ -95,21 +95,24 @@ const readCode = () => { try { return sessionStorage.getItem(CODE_KEY) || ""; } 
 const writeCode = (c) => { try { sessionStorage.setItem(CODE_KEY, c); } catch {} };
 
 // Steps shown when the agent is offline, built from the ticket's own data.
+// faq = the store FAQ (data/faq.json): a ticket with demoFaq names the FAQ answer it relies on.
 const POLICY_OF = { wismo: "shipping", returns: "returns", discount: "discounts", cancel: "cancellation" };
-function backupPlan(t) {
+function backupPlan(t, faq = []) {
   const plan = [];
   if (t.orderId) plan.push(`Checked order ${t.orderId}`);
   if (POLICY_OF[t.topic]) plan.push(`Read your ${POLICY_OF[t.topic]} policy`);
-  if (t.topic === "product") plan.push("Found the answer in your FAQ");
+  const hit = t.demoFaq && faq.find((f) => f.id === t.demoFaq);
+  if (hit) plan.push(`From your FAQ: “${hit.q}”`);
+  else if (t.topic === "product") plan.push("Searched your FAQ");
   plan.push("Set the reply aside for you to approve");
   return plan;
 }
 // why = reason the agent could not write it (e.g. "401 wrong_code", "503 no_key", "429 busy", "502 parse").
-const backupDraft = (t, why) => {
+const backupDraft = (t, why, faq) => {
   console.warn(`[Draft Mode] ${t.id} from backup: ${why}`);
   return {
     reply: t.demoDraft, confidence: t.demoConfidence, needs_owner: t.demoConfidence === "low",
-    plan: backupPlan(t), status: "draft", source: "backup", why_backup: why,
+    plan: backupPlan(t, faq), status: "draft", source: "backup", why_backup: why,
   };
 };
 
@@ -149,6 +152,58 @@ async function rulesApi(code, payload) {
   } catch { return null; }
 }
 
+// ---------- Guided first review (M4) ----------
+// 3 steps inside screen 3, on the first visit only: 1 add your FAQ, 2 set your tone, 3 fix 1 fact and set 1 limit.
+// The browser remembers "done" or "skipped"; "Reset demo" starts it again.
+const GUIDE_KEY = "draftmode.guide";
+const OWN_FAQ_KEY = "draftmode.ownFaq";
+const GUIDE_TICKETS = { tone: "t1", limit: "t14" }; // Jordan for the tone, Mark for the limit
+const GUIDE_TITLES = ["Add your FAQ", "Set your tone", "Fix 1 fact, set 1 limit"];
+const readKey = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+const writeKey = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
+
+// "Paste your own": one Q&A per line, "Question? Answer". A line without "?" can use " | " instead.
+function parseOwnFaq(text) {
+  return String(text || "").split(/\n+/).map((line) => {
+    const i = line.indexOf("?");
+    const j = line.indexOf("|");
+    const cut = i > 0 ? i + 1 : j > 0 ? j : -1;
+    if (cut < 0) return null;
+    const q = line.slice(0, cut).replace(/\|$/, "").trim();
+    const a = line.slice(cut).replace(/^\s*\|/, "").trim();
+    return q && a ? { q, a } : null;
+  }).filter(Boolean).slice(0, 20);
+}
+
+// Pre-filled edits for the guided review. They stay fully editable before saving.
+function toneEdit(reply, owner) {
+  let r = String(reply || "").replace(/^(Hi|Hello|Dear)\b/, "Hey");
+  const signed = new RegExp(`\\s*(?:[-–]\\s*)?(?:(?:Best|Thanks|Cheers|Warmly),?\\s*)?${owner}\\.?\\s*$`);
+  r = signed.test(r) ? r.replace(signed, `\nHappy trails! ${owner}`) : `${r}\nHappy trails! ${owner}`;
+  return r;
+}
+const limitEdit = (t, owner) =>
+  `Hi ${t.customer.split(" ")[0]}, thanks for thinking of us for your hiking club! Group prices are something I decide myself, so I'll get back to you within a day. ${owner}`;
+// If the agent can't write the rule, these keep the guided review going.
+const FALLBACK_RULE = {
+  tone: (owner) => `Open with "Hey" and end with "Happy trails!" before signing ${owner}.`,
+  limit: (t) => t.demoRule || "Never say no to a discount request: ask me before.",
+};
+
+function ResourceCard({ r }) {
+  if (!r) return null;
+  return (
+    <div className="flex items-center gap-3 p-3 rounded-lg border bg-white">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium">{r.title}</p>
+        <p className="text-xs text-stone-600 truncate">{r.why}</p>
+      </div>
+      <a href={r.url} target="_blank" rel="noopener noreferrer"
+        className="shrink-0 px-3 py-1.5 rounded border text-xs hover:bg-stone-50">{r.cta} ↗</a>
+    </div>
+  );
+}
+
 const IS_ADMIN = new URLSearchParams(location.search).get("admin") === "1";
 
 function downloadEvents() {
@@ -183,6 +238,16 @@ function App() {
   const [code, setCodeState] = useState(readCode);
   const setCode = (c) => { setCodeState(c); writeCode(c); };
   const [codeStatus, setCodeStatus] = useState(null);
+  const [faq, setFaq] = useState([]);
+  const [resources, setResources] = useState([]);
+  const [ownFaqText, setOwnFaqText] = useState(() => readKey(OWN_FAQ_KEY));
+  const ownFaq = parseOwnFaq(ownFaqText);
+  // guide: "1", "2", "3" while running; "done" or "skipped" once finished.
+  const [guide, setGuideState] = useState(() => readKey(GUIDE_KEY) || "1");
+  const setGuide = (g) => { setGuideState(g); writeKey(GUIDE_KEY, g); };
+  const [guideStart, setGuideStart] = useState(null);
+  const [guideTime, setGuideTime] = useState(null); // seconds, shown once the 3 steps are done
+  const [showLibrary, setShowLibrary] = useState(false);
 
   // Checks the code 0.4 s after the visitor stops typing.
   useEffect(() => {
@@ -215,8 +280,14 @@ function App() {
       fetch("data/store.json").then((r) => r.json()),
       fetch("data/tickets.json").then((r) => r.json()),
       fetch("data/config.json").then((r) => r.json()).catch(() => ({})),
-    ]).then(([s, t, c]) => { setStore(s); setTickets(t); setConfig(c); });
+      fetch("data/faq.json").then((r) => r.json()).catch(() => []),
+      fetch("data/resources.json").then((r) => r.json()).catch(() => []),
+    ]).then(([s, t, c, f, res]) => { setStore(s); setTickets(t); setConfig(c); setFaq(f); setResources(res); });
   }, []);
+
+  // The guided review starts the first time the owner opens screen 3. Its clock starts there too.
+  const guideOn = ["1", "2", "3"].includes(guide);
+  useEffect(() => { if (step === 3 && guideOn && !guideStart) setGuideStart(Date.now()); }, [step, guideOn]);
 
   if (!store) return <p className="p-8">Loading your store…</p>;
 
@@ -229,13 +300,13 @@ function App() {
   const backupWhy = Object.entries(backups.reduce((acc, d) => ({ ...acc, [d.why_backup]: (acc[d.why_backup] || 0) + 1 }), {}))
     .map(([why, n]) => `${why} ×${n}`).join("\n");
 
-  async function draftOne(t) {
+  async function draftOne(t, own = ownFaq) {
     let d;
     try {
-      const r = await callAgent({ mode: "draft", ticket: t, rules }, code.trim());
-      d = { ...r, plan: r.plan && r.plan.length ? r.plan : backupPlan(t), status: "draft", source: "agent" };
+      const r = await callAgent({ mode: "draft", ticket: t, rules, faq: own }, code.trim());
+      d = { ...r, plan: r.plan && r.plan.length ? r.plan : backupPlan(t, faq), status: "draft", source: "agent" };
     } catch (e) {
-      d = backupDraft(t, e.why ? e.why + (e.detail ? " · " + e.detail : "") : "network");
+      d = backupDraft(t, e.why ? e.why + (e.detail ? " · " + e.detail : "") : "network", faq);
     }
     setDrafts((prev) => ({ ...prev, [t.id]: d }));
   }
@@ -250,7 +321,10 @@ function App() {
     setBusy(true);
     setDrafts({});
     const needsYou = tickets.filter((t) => t.expected === "needs_you");
-    const ordered = [...needsYou, ...tickets.filter((t) => t.expected !== "needs_you")];
+    // The guided review's tickets come right after "Needs you", so they are ready when the owner gets there.
+    const guided = Object.values(GUIDE_TICKETS);
+    const rest = tickets.filter((t) => t.expected !== "needs_you");
+    const ordered = [...needsYou, ...rest.filter((t) => guided.includes(t.id)), ...rest.filter((t) => !guided.includes(t.id))];
     const firstCount = Math.max(config.firstBatch || 5, needsYou.length);
     await draftInBatches(ordered.slice(0, firstCount));
     setBusy(false); setStep(2);
@@ -263,26 +337,56 @@ function App() {
     next();
   }
 
-  async function saveEdit(t, text) {
+  // kind: "tone" or "limit" during the guided review, "" otherwise.
+  async function saveEdit(t, text, kind = "") {
     const before = drafts[t.id].reply;
     setDrafts((prev) => ({ ...prev, [t.id]: { ...prev[t.id], reply: text, status: "edited" } }));
     log({ type: "edit", ticketId: t.id, topic: t.topic, detail: text });
     let rule;
-    try { rule = (await callAgent({ mode: "rule", ticket: t, draft: before, edited: text }, code.trim())).rule; }
-    catch { rule = t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`; }
-    setPending({ text: rule, topic: t.topic });
+    try { rule = (await callAgent({ mode: "rule", kind, ticket: t, draft: before, edited: text }, code.trim())).rule; }
+    catch {
+      rule = kind === "tone" ? FALLBACK_RULE.tone(store.owner) : kind === "limit" ? FALLBACK_RULE.limit(t)
+        : t.demoRule || `For "${TOPICS[t.topic]}", answer the way I just did.`;
+    }
+    setPending({ text: rule, topic: t.topic, kind });
   }
 
-  function keepRule(keep) {
-    if (keep) {
-      const rule = { text: pending.text, topic: pending.topic, at: new Date().toISOString() };
+  // text = the rule as the owner left it (they can rewrite it before keeping it).
+  function keepRule(keep, text) {
+    const kind = pending.kind;
+    const ruleText = String(text || pending.text).replace(/\s+/g, " ").trim().slice(0, 200);
+    if (keep && ruleText) {
+      const rule = { text: ruleText, topic: pending.topic, kind, at: new Date().toISOString() };
       setRules((prev) => [...prev, rule]);
-      log({ type: "rule", topic: rule.topic, detail: rule.text });
+      log({ type: "rule", topic: rule.topic, detail: (kind ? kind + ": " : "") + rule.text });
       rulesApi(code.trim(), { text: rule.text, topic: rule.topic }).then((r) => {
         if (r && r.rule) setRules((prev) => prev.map((x) => (x.at === rule.at && !x.id ? { ...x, id: r.rule.id } : x)));
       });
     }
-    setPending(null); next();
+    setPending(null);
+    // Guided review: the tone rule leads to step 3, the limit ends the guide.
+    if (guide === "2" && kind === "tone") return goGuide("3");
+    if (guide === "3" && kind === "limit") return goGuide("done");
+    next();
+  }
+
+  // Moves the guided review to step g and opens the ticket that goes with it.
+  function goGuide(g) {
+    setGuide(g);
+    log({ type: "guide", detail: g === "done" ? "done" : g === "skipped" ? "skipped" : `step ${g}` });
+    const target = g === "2" ? GUIDE_TICKETS.tone : g === "3" ? GUIDE_TICKETS.limit : null;
+    if (target) setIdx(tickets.findIndex((t) => t.id === target));
+    if (g === "done") setGuideTime(Math.round((Date.now() - (guideStart || Date.now())) / 1000));
+  }
+
+  // "Paste your own": saves the owner's Q&A in this browser, then rewrites the product drafts not yet reviewed.
+  function saveOwnFaq(text) {
+    setOwnFaqText(text); writeKey(OWN_FAQ_KEY, text);
+    const own = parseOwnFaq(text);
+    log({ type: "faq", detail: `${own.length} own Q&A` });
+    tickets.filter((t) => t.topic === "product" && (!drafts[t.id] || drafts[t.id].status === "draft"))
+      .forEach((t) => draftOne(t, own));
+    return own.length;
   }
 
   function forgetRule(rule) {
@@ -296,6 +400,8 @@ function App() {
     if (!confirm("Reset the demo? Your actions and learned rules will be erased.")) return;
     rules.filter((r) => r.id).forEach((r) => rulesApi(code.trim(), { action: "forget", id: r.id }));
     writeList(EVENTS_KEY, []); setLogged(0);
+    writeKey(OWN_FAQ_KEY, ""); setOwnFaqText("");
+    setGuide("1"); setGuideStart(null); setGuideTime(null);
     setRules([]); setDrafts({}); setPending(null); setLive(null); setIdx(0); setStep(1);
   }
 
@@ -377,8 +483,20 @@ function App() {
               <p className="text-sm text-stone-600 line-clamp-2">{drafts[t.id] ? drafts[t.id].reply : "Your agent is checking your store for this one."}</p>
             </button>
           ))}
+          <div className="my-4"><ResourceCard r={resources.find((r) => r.showAt === "drafts")} /></div>
           <button onClick={() => { setIdx(0); setStep(3); }} className="w-full py-3 rounded-lg bg-stone-900 text-white font-medium">Start reviewing</button>
         </section>
+      )}
+
+      {step === 3 && guideOn && (
+        <Guide guide={guide} faq={faq} ownFaqText={ownFaqText} onSaveFaq={saveOwnFaq}
+          tone={resources.find((r) => r.showAt === "tone")}
+          onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
+      )}
+      {step === 3 && guideTime !== null && (
+        <p className="mb-4 p-3 rounded-lg bg-emerald-50 text-sm">
+          Guided review done in {guideTime >= 60 ? `${Math.floor(guideTime / 60)} min ` : ""}{guideTime % 60} s. Your agent now knows your FAQ, your tone and one limit. Keep reviewing the rest.
+        </p>
       )}
 
       {step === 3 && tickets[idx] && !drafts[tickets[idx].id] && (
@@ -389,25 +507,40 @@ function App() {
       )}
 
       {step === 3 && tickets[idx] && drafts[tickets[idx].id] && (
-        <Review key={tickets[idx].id} t={tickets[idx]} d={drafts[tickets[idx].id]} pos={`${idx + 1} of ${tickets.length}`}
+        <Review key={tickets[idx].id + guide} t={tickets[idx]} d={drafts[tickets[idx].id]} pos={`${idx + 1} of ${tickets.length}`}
+          kind={guide === "2" && tickets[idx].id === GUIDE_TICKETS.tone ? "tone" : guide === "3" && tickets[idx].id === GUIDE_TICKETS.limit ? "limit" : ""}
+          owner={store.owner}
           onApprove={approve} onEdit={saveEdit} pending={pending} onKeep={keepRule} rules={rules} onForget={forgetRule}
           onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
       )}
 
-      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} />}
+      {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver}
+        next={resources.find((r) => r.showAt === "handover")} />}
 
       <footer className="mt-10 text-xs text-stone-400 text-center">
         Usage is logged to improve this prototype.
         {" · "}<button onClick={resetDemo} className="underline hover:text-stone-600">Reset demo</button>
         {IS_ADMIN && <>{" · "}<button onClick={downloadEvents} className="underline hover:text-stone-600">Export JSON ({logged})</button></>}
+        {" · "}<button onClick={() => setShowLibrary(!showLibrary)} className="underline hover:text-stone-600">Learn more</button>
+        {showLibrary && (
+          <div className="mt-3 grid sm:grid-cols-3 gap-2 text-left text-stone-900">
+            {resources.filter((r) => r.showAt === "library").map((r) => <ResourceCard key={r.id} r={r} />)}
+          </div>
+        )}
       </footer>
     </div>
   );
 }
 
-function Review({ t, d, pos, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone }) {
-  const [text, setText] = useState(d.reply);
+// kind = "tone" or "limit" when this ticket is a step of the guided review: the draft comes pre-edited
+// (still fully editable) and the rule written from it is of that kind.
+function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, rules, onForget, onPrev, onNext, onDone }) {
+  const prefill = kind === "tone" && d.status === "draft" ? toneEdit(d.reply, owner)
+    : kind === "limit" && d.status === "draft" ? limitEdit(t, owner) : d.reply;
+  const [text, setText] = useState(prefill);
   const changed = text.trim() !== d.reply.trim();
+  const [ruleText, setRuleText] = useState("");
+  useEffect(() => { setRuleText(pending ? pending.text : ""); }, [pending]);
   return (
     <section className="grid md:grid-cols-3 gap-4">
       <div className="md:col-span-2">
@@ -421,21 +554,28 @@ function Review({ t, d, pos, onApprove, onEdit, pending, onKeep, rules, onForget
             <p className="text-sm font-medium">Your agent's draft</p><Badge level={d.confidence} />
           </div>
           {d.needs_owner && <p className="text-xs text-rose-700 mb-2">{d.why || "This one needs your call."}</p>}
+          {kind && d.status === "draft" && (
+            <p className="text-xs text-sky-800 mb-1">
+              {kind === "tone" ? "We changed the greeting and the sign-off for you. Make it sound like you, then save." : "We rewrote it so the decision stays yours. Fix any fact, then save."}
+            </p>
+          )}
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
-            className="w-full border rounded p-2 text-sm" />
+            className={`w-full border rounded p-2 text-sm ${kind && d.status === "draft" ? "border-sky-400" : ""}`} />
           {d.plan && d.plan.length > 0 && (
             <div className="mt-2">
               <p className="text-xs font-medium text-stone-500 mb-1">What I checked</p>
               <ul className="text-xs text-stone-600 space-y-0.5">
-                {d.plan.map((p, i) => <li key={i} className={/^Applied your rule/.test(p) ? "text-amber-800" : ""}>✓ {p}</li>)}
+                {d.plan.map((p, i) => <li key={i} className={/^Applied your rule/.test(p) ? "text-amber-800" : /^From your FAQ/.test(p) ? "text-sky-800" : ""}>✓ {p}</li>)}
               </ul>
             </div>
           )}
           {pending ? (
             <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
-              <p className="text-sm">Your agent learned: <strong>{pending.text}</strong></p>
+              <p className="text-sm mb-1">Your agent learned {pending.kind === "tone" ? "a tone rule" : pending.kind === "limit" ? "a limit" : "this"}. Say it your way if you like:</p>
+              <input value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={200}
+                className="w-full border rounded px-2 py-1 text-sm font-medium bg-white" />
               <div className="flex gap-2 mt-2">
-                <button onClick={() => onKeep(true)} className="px-3 py-1 rounded bg-stone-900 text-white text-sm">Keep this</button>
+                <button onClick={() => onKeep(true, ruleText)} disabled={!ruleText.trim()} className="px-3 py-1 rounded bg-stone-900 text-white text-sm disabled:opacity-40">Keep this</button>
                 <button onClick={() => onKeep(false)} className="px-3 py-1 rounded border text-sm">Not a rule</button>
               </div>
             </div>
@@ -443,7 +583,7 @@ function Review({ t, d, pos, onApprove, onEdit, pending, onKeep, rules, onForget
             <div className="flex gap-2 mt-3">
               <button onClick={() => onApprove(t)} disabled={changed}
                 className="px-4 py-2 rounded bg-emerald-700 text-white text-sm disabled:opacity-40">Looks good</button>
-              <button onClick={() => onEdit(t, text)} disabled={!changed}
+              <button onClick={() => onEdit(t, text, kind)} disabled={!changed}
                 className="px-4 py-2 rounded bg-stone-900 text-white text-sm disabled:opacity-40">Save my version</button>
               <span className="flex-1" />
               <button onClick={onPrev} className="px-3 py-2 rounded border text-sm">Back</button>
@@ -459,6 +599,7 @@ function Review({ t, d, pos, onApprove, onEdit, pending, onKeep, rules, onForget
         <ul className="space-y-2">
           {rules.map((r, i) => (
             <li key={r.id || r.at || i} className="text-sm border-l-2 border-amber-400 pl-2">
+              {r.kind && <span className="text-xs mr-1 px-1.5 rounded bg-amber-100 text-amber-800">{r.kind === "tone" ? "Tone" : "Limit"}</span>}
               {r.text}{" "}
               <button onClick={() => onForget(r)} className="text-xs text-stone-400 underline hover:text-stone-600">Forget this</button>
             </li>
@@ -469,7 +610,7 @@ function Review({ t, d, pos, onApprove, onEdit, pending, onKeep, rules, onForget
   );
 }
 
-function HandOver({ tickets, drafts, live, onHandOver }) {
+function HandOver({ tickets, drafts, live, onHandOver, next }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -493,7 +634,60 @@ function HandOver({ tickets, drafts, live, onHandOver }) {
         </div>
       ))}
       {live && <p className="mt-4 p-3 rounded-lg bg-emerald-50 text-sm">From now on, “{TOPICS[live]}” gets answered by your agent. Everything else waits for you.</p>}
+      {live && <div className="mt-3"><ResourceCard r={next} /></div>}
     </section>
+  );
+}
+
+// The guided first review: progress 1/3, 2/3, 3/3 and "Skip for now", above the draft being reviewed.
+function Guide({ guide, faq, ownFaqText, onSaveFaq, tone, onNext, onSkip }) {
+  const n = Number(guide);
+  const [pasting, setPasting] = useState(false);
+  const [draftText, setDraftText] = useState(ownFaqText);
+  const [saved, setSaved] = useState(null);
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-sky-200 bg-sky-50">
+      <div className="flex items-center gap-3 mb-3">
+        <p className="text-xs font-medium text-sky-900 whitespace-nowrap">Guided review · {n}/3</p>
+        <div className="flex-1 flex gap-1">
+          {[1, 2, 3].map((i) => <div key={i} className={`h-1.5 flex-1 rounded-full ${i <= n ? "bg-sky-600" : "bg-sky-200"}`} />)}
+        </div>
+        <button onClick={onSkip} className="text-xs text-stone-500 underline hover:text-stone-700 whitespace-nowrap">Skip for now</button>
+      </div>
+      <p className="font-medium mb-1">Step {n} · {GUIDE_TITLES[n - 1]}</p>
+
+      {n === 1 && (
+        <div>
+          <p className="text-sm text-stone-700 mb-2">Your agent answers from your FAQ. Here is what it knows today:</p>
+          <ul className="text-sm grid sm:grid-cols-2 gap-x-4 gap-y-0.5 mb-3 max-h-32 overflow-auto">
+            {faq.map((f) => <li key={f.id} title={f.a} className="truncate">• {f.q}</li>)}
+          </ul>
+          {pasting ? (
+            <div className="mb-3">
+              <textarea value={draftText} onChange={(e) => setDraftText(e.target.value)} rows={3}
+                placeholder={"One per line: Question? Answer\nDo you sell kids socks? Yes, size XS for ages 4 to 8."}
+                className="w-full border rounded p-2 text-sm bg-white" />
+              <button onClick={() => setSaved(onSaveFaq(draftText))} className="mt-1 px-3 py-1 rounded border bg-white text-sm">Save</button>
+              {saved !== null && <span className="ml-2 text-xs text-sky-900">{saved} added. Your product drafts are being rewritten with them.</span>}
+            </div>
+          ) : (
+            <button onClick={() => setPasting(true)} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Paste your own</button>
+          )}
+          <button onClick={onNext} className="px-3 py-1.5 rounded bg-sky-700 text-white text-sm">Next: set your tone</button>
+        </div>
+      )}
+
+      {n === 2 && (
+        <div>
+          <p className="text-sm text-stone-700 mb-3">Below, Jordan's draft has a new greeting and sign-off. Make it sound like you, then “Save my version”. Your agent keeps it as a tone rule.</p>
+          <ResourceCard r={tone} />
+        </div>
+      )}
+
+      {n === 3 && (
+        <p className="text-sm text-stone-700">Mark asks for a group price. Fix what your agent got wrong, then “Save my version”. Your agent turns it into a limit it never crosses alone.</p>
+      )}
+    </div>
   );
 }
 
