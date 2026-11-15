@@ -210,9 +210,9 @@ function ResourceCard({ r }) {
         </div>
         {r.url ? (
           <a href={r.url} target="_blank" rel="noopener noreferrer"
-            className="shrink-0 px-3 py-1.5 rounded border text-xs hover:bg-stone-50">{r.cta} ↗</a>
+            className="shrink-0 px-3 py-1.5 rounded border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">{r.cta} ↗</a>
         ) : r.cta ? (
-          <button onClick={() => setOpen(!open)} className="shrink-0 px-3 py-1.5 rounded border text-xs hover:bg-stone-50">{r.cta}</button>
+          <button onClick={() => setOpen(!open)} className="shrink-0 px-3 py-1.5 rounded border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">{r.cta}</button>
         ) : null}
       </div>
       {open && r.message && <p className="mt-2 text-xs p-2 rounded bg-stone-100 text-stone-700">{r.message}</p>}
@@ -238,14 +238,20 @@ function Ref({ t }) {
   return <span className="font-mono text-xs text-stone-500 mr-1.5">{t.ref}</span>;
 }
 
-// Screen 4 "Ready" rule: every ticket of the topic has been reviewed (approved as is or corrected),
-// so no "Needs you" is left waiting. Otherwise: "Review X more", X = tickets of the topic not reviewed yet.
+// Screen 4 rules:
+// - "Stays with you": most tickets of the topic are "Needs you" (expected so in the data, or marked so by
+//   the agent). Never "Ready", never handed over: discounts are always the owner's call.
+// - "Ready": every ticket of the topic has been reviewed (approved as is or corrected), so no "Needs you"
+//   is left waiting. Otherwise: "Review X more", X = tickets of the topic not reviewed yet.
+// "Hand it over" only works on a "Ready" topic.
 const isReviewed = (d) => !!d && (d.status === "approved" || d.status === "edited");
+const isNeedsYou = (t, d) => t.expected === "needs_you" || !!(d && d.needs_owner);
 function topicStatus(tickets, drafts, topic) {
   const ts = tickets.filter((t) => t.topic === topic);
   const left = ts.filter((t) => !isReviewed(drafts[t.id]));
   const needsYouLeft = left.filter((t) => drafts[t.id] && drafts[t.id].needs_owner).length;
-  return { n: ts.length, left: left.length, needsYouLeft, ready: ts.length > 0 && left.length === 0 };
+  const staysWithYou = ts.filter((t) => isNeedsYou(t, drafts[t.id])).length * 2 > ts.length;
+  return { n: ts.length, left: left.length, needsYouLeft, staysWithYou, ready: !staysWithYou && ts.length > 0 && left.length === 0 };
 }
 
 function Badge({ level }) {
@@ -501,9 +507,11 @@ function App() {
         <div className="flex items-center gap-4 text-sm">
           <span>{reviewed}/{tickets.length} reviewed</span>
           <span>{rules.length} learned</span>
-          <span>{live ? `Live: ${TOPICS[live]}` : "No topic handed over yet"}</span>
+          {live
+            ? <span><span className="text-emerald-600 font-semibold">✓</span> Live: {TOPICS[live]}</span>
+            : <span>No topic handed over yet</span>}
           {fromBackup > 0 && <span title={"Why:\n" + backupWhy} className="text-xs px-2 py-0.5 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} from backup</span>}
-          <button onClick={() => setShowHelp(true)} className="px-3 py-1.5 rounded-lg border bg-white font-medium hover:border-stone-400">Help & learn</button>
+          <button onClick={() => setShowHelp(true)} className="px-3 py-1.5 rounded-lg bg-sky-700 text-white font-medium hover:bg-sky-800">Help & learn</button>
         </div>
       </header>
 
@@ -612,6 +620,7 @@ function App() {
       )}
 
       {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack}
+        ownerFirstName={store.ownerFirstName || String(store.owner || "").split(" ")[0]}
         next={resourcesAt(resources, "handover")[0]} />}
 
       <footer className="mt-10 text-xs text-stone-400 text-center">
@@ -714,7 +723,7 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
   );
 }
 
-function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next }) {
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFirstName }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -729,7 +738,9 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next }) {
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="font-medium">{TOPICS[s.k]}{" "}
-                {s.ready
+                {s.staysWithYou
+                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">Stays with you</span>
+                  : s.ready
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>
                   : <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">Review {s.left} more{s.needsYouLeft ? ` · ${s.needsYouLeft} Needs you` : ""}</span>}
               </p>
@@ -741,12 +752,16 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next }) {
                 <button onClick={onTakeBack} className="px-4 py-2 rounded text-sm border">Take it back</button>
               </div>
             ) : (
-              <button onClick={() => onHandOver(s.k)} className="shrink-0 px-4 py-2 rounded text-sm border">Hand it over</button>
+              // The bubble sits on a wrapper: browsers often show no bubble on a disabled button itself.
+              <span className="shrink-0" title={s.staysWithYou ? "Discounts are always your call." : !s.ready ? `Review ${s.left} more first` : ""}>
+                <button onClick={() => onHandOver(s.k)} disabled={!s.ready}
+                  className="px-4 py-2 rounded text-sm border disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none">Hand it over</button>
+              </span>
             )}
           </div>
           {live === s.k && (
             <p className="mt-2 text-sm text-emerald-900">
-              Congrats! Your trust made your agent autonomous on "{TOPICS[s.k]}". You still see every reply, and you can change or take it back anytime. Everything else waits for you.
+              <strong>Congrats {ownerFirstName}!</strong> Your trust made your agent autonomous on "{TOPICS[s.k]}". You still see every reply, and you can change or take it back anytime. Everything else waits for you.
             </p>
           )}
         </div>
