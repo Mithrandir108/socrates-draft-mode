@@ -8,5 +8,6 @@
   },
   "readyThreshold": 0.9,
   "firstBatch": 5,
+  "includedAutomatedAnswers": 30,
   "model": "set MODEL in Netlify (default claude-haiku-5-5)"
 }

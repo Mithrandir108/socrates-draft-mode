@@ -424,7 +424,8 @@ function App() {
   const [practice, setPracticeState] = useState(readPractice); // last practice run, kept after a reload
   const setPractice = (p) => { setPracticeState(p); writePractice(p); };
   const [practicing, setPracticing] = useState(null); // { done, total } while a practice run is going
-  const [step, setStep] = useState(() => ([1, 2, 3, 4].includes(saved.step) ? saved.step : 1));
+  // Steps 1 to 4, and 5 = History (a tab at the right of the steps, not a step).
+  const [step, setStep] = useState(() => ([1, 2, 3, 4, 5].includes(saved.step) ? saved.step : 1));
   const [idx, setIdx] = useState(() => (Number.isInteger(saved.idx) && saved.idx >= 0 ? saved.idx : 0));
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState({});
@@ -449,8 +450,8 @@ function App() {
   const [review, setReview] = useState(() => (saved.review && saved.review.n >= 0 ? saved.review : { ms: 0, n: 0 }));
   const openedAt = useRef(null);
   const [showAssume, setShowAssume] = useState(false);
-  const [doneTab, setDoneTab] = useState(false); // screen 2: "To review" (false) or "History" (true)
-  const [search, setSearch] = useState(""); // screen 2, History: name, T-number or message
+  const [search, setSearch] = useState(""); // History: name, T-number or message
+  const [startSample, setStartSample] = useState(false); // "or see a sample store": clears the code, then shows sample replies
   const startTop = useRef(null); // the "Start reviewing" button under screen 2's intro
   const [startTopVisible, setStartTopVisible] = useState(true);
 
@@ -510,6 +511,9 @@ function App() {
 
   // Every change of drafts, screen, ticket or handed-over topics is kept in this browser.
   useEffect(() => { writeSession({ drafts, step, idx, live, review }); }, [drafts, step, idx, live, review]);
+  // "or see a sample store": once the cleared code has put the page in sample mode, the sample replies open.
+  useEffect(() => { if (startSample && sample && !busy) { setStartSample(false); draftAll(); } }, [startSample, sample]);
+
   // The review clock restarts each time a ticket opens on screen 3.
   useEffect(() => { openedAt.current = step === 3 ? Date.now() : null; }, [step, idx]);
 
@@ -593,7 +597,7 @@ function App() {
   }
 
   // "Needs you" tickets first, then the rest up to firstBatch. Screen 2 opens, the others follow in the background.
-  async function draftAll() {
+  async function draftAll() { // called with no argument (never with a click event)
     setBusy(true);
     setDrafts({});
     const needsYou = tickets.filter((t) => t.expected === "needs_you");
@@ -748,7 +752,7 @@ function App() {
     setReview({ ms: 0, n: 0 }); setHours(0); setAssume({});
     // Replies still being written stop here, and the session kept in this browser is wiped right away.
     runRef.current += 1;
-    setBusy(false); setPracticing(null); setDoneTab(false); setShowAssume(false);
+    setBusy(false); setPracticing(null); setSearch(""); setShowAssume(false);
     try { localStorage.removeItem(SESSION_KEY); } catch {}
     window.scrollTo(0, 0);
   }
@@ -791,14 +795,17 @@ function App() {
           <p className="text-xs uppercase tracking-wide text-stone-500">Week 1 · Draft mode</p>
           <h1 className="text-xl sm:text-2xl font-semibold truncate">{store.name}</h1>
         </div>
-        <button onClick={() => setShowHelp(true)} className={`shrink-0 px-4 py-1.5 text-sm ${BLUE}`}>Help & learn</button>
+        <div className="shrink-0 flex items-center gap-2">
+          <AskGaia gaia={resources.find((r) => r.id === "r9")} />
+          <button onClick={() => setShowHelp(true)} className={`px-4 py-1.5 text-sm ${BLUE}`}>Help & learn</button>
+        </div>
       </header>
 
       <ValueBar value={value} cur={cur} onAssume={() => setShowAssume(true)} onHelp={() => setShowHelp(true)}
         community={resources.find((r) => r.id === "r8")} officeHours={resources.find((r) => r.id === "r10")} />
 
       <div className="flex flex-wrap items-center gap-2 mb-4 text-xs">
-        {reviewed ? <StatusPill label={`${reviewed} reviewed by you`} /> : <span className="text-stone-500">0 reviewed</span>}
+        {reviewed ? <StatusPill label={`${reviewed} reviewed by you`} onClick={() => setStep(5)} /> : <span className="text-stone-500">0 reviewed</span>}
         {rules.length
           ? <StatusPill label={`${rules.length} ${rules.length === 1 ? "rule" : "rules"} learned`}
               items={rules.map((r, i) => <span key={r.id || r.at || i}><RuleLabel kind={ruleKind(r)} />{r.text}</span>)} />
@@ -815,19 +822,40 @@ function App() {
         <p className="mb-4 px-3 py-2 rounded-lg bg-stone-100 text-sm text-stone-700">{SAMPLE_BANNER[sampleWhy]}</p>
       )}
 
-      <nav className="grid grid-cols-4 sm:flex gap-1 sm:gap-6 mb-6 border-b border-stone-200">
-        {STEPS.map((s, i) => (
-          <button key={s} aria-current={step === i + 1 ? "step" : undefined}
-            onClick={() => (i === 0 || Object.keys(drafts).length) && (i === 2 && step !== 3 ? startReview() : setStep(i + 1))}
-            className={tabCls(step === i + 1, true)}>
-            {i + 1}. {s}
-          </button>
-        ))}
-      </nav>
+      {/* The 4 steps, then History at the right after a thin line (on phones: History above the steps, at the right). */}
+      <div className="mb-6 border-b border-stone-200 flex flex-col sm:flex-row sm:items-end">
+        <div className="order-1 sm:order-2 flex justify-end items-center mb-2 sm:mb-0 sm:ml-auto">
+          <span className="hidden sm:block w-px h-5 bg-stone-300 mr-3 mb-2" aria-hidden="true" />
+          <button onClick={() => Object.keys(drafts).length && setStep(5)} aria-current={step === 5 ? "page" : undefined}
+            className={tabCls(step === 5)}>History ({doneList.length})</button>
+        </div>
+        <nav className="order-2 sm:order-1 grid grid-cols-4 sm:flex gap-1 sm:gap-6">
+          {STEPS.map((s, i) => (
+            <button key={s} aria-current={step === i + 1 ? "step" : undefined}
+              onClick={() => (i === 0 || Object.keys(drafts).length) && (i === 2 && step !== 3 ? startReview() : setStep(i + 1))}
+              className={tabCls(step === i + 1, true)}>
+              {i + 1}. {s}
+            </button>
+          ))}
+        </nav>
+      </div>
 
       {step === 1 && (
         <section>
           <div className="sticky top-0 z-10 bg-stone-50 pb-3 mb-3">
+            <div className="mb-3 p-3 rounded-lg bg-white border">
+              <p className="font-medium">Enter your access code</p>
+              <p className="text-sm text-stone-600 mb-2">Without a code, your agent is not called: you'll see sample replies only.</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Access code" aria-label="Access code"
+                  className="border rounded-full px-4 py-2 text-sm w-56" />
+                {codeStatus && CODE_STATUS[codeStatus.state] && (
+                  <span title={IS_ADMIN ? codeStatus.why || "" : ""} className={`text-sm ${CODE_STATUS[codeStatus.state][1]}`}>{CODE_STATUS[codeStatus.state][0]}</span>
+                )}
+              </div>
+              <button onClick={() => { setCode(""); setStartSample(true); }} disabled={busy}
+                className="mt-2 text-xs text-stone-500 underline hover:text-stone-800">or see a sample store</button>
+            </div>
             <p className="mb-3 text-stone-600">Your last {tickets.length} customer messages. Your agent will draft a reply to each. Nothing gets sent.</p>
             <label className="flex flex-wrap items-center gap-2 mb-3 p-3 rounded-lg bg-sky-50 border border-sky-200 text-sm">
               <span className="font-medium">How much time do you spend on support each week?</span>
@@ -839,14 +867,7 @@ function App() {
               </span>
               <span className="w-full text-xs text-stone-600">No need to be exact: a rough guess helps us show the time you get back each week.</span>
             </label>
-            <div className="flex flex-wrap items-center gap-3 mb-3">
-              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Access code"
-                className="border rounded px-3 py-2 text-sm w-48" />
-              {codeStatus && CODE_STATUS[codeStatus.state] && (
-                <span title={IS_ADMIN ? codeStatus.why || "" : ""} className={`text-sm ${CODE_STATUS[codeStatus.state][1]}`}>{CODE_STATUS[codeStatus.state][0]}</span>
-              )}
-            </div>
-            <button onClick={draftAll} disabled={busy}
+            <button onClick={() => draftAll()} disabled={busy}
               className={`w-full py-3 ${PRIMARY}`}>
               {busy ? "Your agent is writing…" : sample ? "See sample replies" : "Let my agent draft the replies"}
             </button>
@@ -869,33 +890,15 @@ function App() {
         <section>
           <p className="mb-3 text-stone-600">Here is what your agent would answer. Start with the ones marked “Needs you”.</p>
           <button ref={startTop} onClick={startReview} className={`w-full py-3 mb-4 ${PRIMARY}`}>Start reviewing</button>
-          <div className="flex gap-4 mb-3 border-b border-stone-200" role="tablist">
-            {[[false, "To review", toReviewList.length], [true, "History", doneList.length]].map(([v, label, k]) => (
-              <button key={label} role="tab" aria-selected={doneTab === v} onClick={() => setDoneTab(v)}
-                className={tabCls(doneTab === v)}>
-                {label} <span className="text-stone-400">({k})</span>
-              </button>
-            ))}
-          </div>
-          {doneTab && doneList.length > 0 && (
-            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, T-number or message" aria-label="Search history"
-              className="w-full mb-3 px-4 py-2 rounded-full border border-stone-300 bg-white text-sm" />
+          {toReviewList.length === 0 && (
+            <p className="p-4 rounded-lg border bg-white text-sm text-stone-600">All reviewed. Nice work!</p>
           )}
-          {(doneTab ? historyList : toReviewList).length === 0 && (
-            <p className="p-4 rounded-lg border bg-white text-sm text-stone-600">
-              {!doneTab ? "All reviewed. Nice work!"
-                : doneList.length ? `No ticket matches "${search.trim()}".`
-                : "Nothing here yet. Approve or correct a reply and it shows up here."}
-            </p>
-          )}
-          {(doneTab ? historyList : toReviewList).map((t) => (
+          {toReviewList.map((t) => (
             <button key={t.id} onClick={() => { setIdx(tickets.indexOf(t)); setStep(3); }}
               className="w-full text-left bg-white border rounded-lg p-3 mb-2 hover:border-stone-400">
               <div className="flex justify-between items-center gap-2 mb-1">
                 <span className="text-sm font-medium min-w-0"><Ref t={t} />{t.customer} · {TOPICS[t.topic]}</span>
-                {doneTab ? <DoneStatus status={doneStatus(t)} />
-                  : drafts[t.id] ? (
+                {drafts[t.id] ? (
                   <span className="shrink-0" title={IS_ADMIN && drafts[t.id].why_backup ? "Sample reply: " + drafts[t.id].why_backup : ""}>
                     <Badge level={drafts[t.id].confidence} />
                   </span>
@@ -915,6 +918,32 @@ function App() {
         </section>
       )}
 
+      {step === 5 && (
+        <section>
+          <p className="mb-3 text-stone-600">Every ticket you approved or corrected, and the ones your agent answered alone.</p>
+          {doneList.length > 0 && (
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name, T-number or message" aria-label="Search history"
+              className="w-full mb-3 px-4 py-2 rounded-full border border-stone-300 bg-white text-sm" />
+          )}
+          {historyList.length === 0 && (
+            <p className="p-4 rounded-lg border bg-white text-sm text-stone-600">
+              {doneList.length ? `No ticket matches "${search.trim()}".` : "Nothing here yet. Approve or correct a reply and it shows up here."}
+            </p>
+          )}
+          {historyList.map((t) => (
+            <button key={t.id} onClick={() => { setIdx(tickets.indexOf(t)); setStep(3); }}
+              className="w-full text-left bg-white border rounded-lg p-3 mb-2 hover:border-stone-400">
+              <div className="flex justify-between items-center gap-2 mb-1">
+                <span className="text-sm font-medium min-w-0"><Ref t={t} />{t.customer} · {TOPICS[t.topic]}</span>
+                <DoneStatus status={doneStatus(t)} />
+              </div>
+              <p className="text-sm text-stone-600 line-clamp-2">{drafts[t.id] ? drafts[t.id].reply : ""}</p>
+            </button>
+          ))}
+        </section>
+      )}
+
       {step === 3 && guideOn && guide !== "1" && !onGuideTicket && (
         <div className="mb-4 flex items-center gap-3 text-xs px-3 py-2 rounded-lg border border-sky-200 bg-sky-50">
           <span className="text-sky-900">Guided review · {guide}/3 · {GUIDE_TITLES[Number(guide) - 1]}</span>
@@ -927,7 +956,8 @@ function App() {
       )}
       {step === 3 && guideOn && (guide === "1" || onGuideTicket) && (
         <Guide guide={guide} faq={faq} ownFaqText={ownFaqText} onSaveFaq={saveOwnFaq} onReadLink={readFaqLink}
-          help={resourcesAt(resources, "tone")}
+          help={resourcesAt(resources, "tone").map((r) => (r.guideTitle ? { ...r, title: r.guideTitle } : r))
+            .sort((a, b) => (b.guideTitle ? 1 : 0) - (a.guideTitle ? 1 : 0))}
           onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
       )}
       {step === 3 && tickets.length > 0 && reviewed === tickets.length && (
@@ -960,6 +990,7 @@ function App() {
       {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} sample={sample} />}
       {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack} onReview={reviewTopic}
         practiced={!!practice} threshold={config.readyThreshold || 0.9} perMonth={value.perMonth}
+        minutesPerTicket={a.minutesPerTicket} included={config.includedAutomatedAnswers || 30}
         ownerFirstName={store.ownerFirstName || String(store.owner || "").split(" ")[0]}
         next={resourcesAt(resources, "handover")[0]} />}
 
@@ -988,14 +1019,42 @@ function App() {
   );
 }
 
+// "Ask Gaia" in the header: coral pill (#FF7A59, dark text for contrast 6.8:1) with a small round dot.
+// A click opens the same short message as the Gaia card. No link, no chat.
+function AskGaia({ gaia }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [open]);
+  if (!gaia) return null;
+  return (
+    <span ref={ref} className="relative">
+      <button onClick={() => setOpen(!open)} aria-expanded={open}
+        className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#FF7A59] text-[#1A1A1A] text-sm font-medium hover:bg-[#F2694A]">
+        <span className="w-2 h-2 rounded-full bg-[#1A1A1A]" aria-hidden="true" />Ask Gaia
+      </button>
+      {open && (
+        <span className="absolute right-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-lg bg-white border border-stone-200 shadow-lg text-xs text-stone-700 block">
+          {gaia.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 // A sober status pill with a green ✓. With items: hovering (or tapping, on a phone) opens the list under it.
-function StatusPill({ label, items }) {
+// With onClick (no list): the pill is a link, e.g. "✓ 15 reviewed by you" opens History.
+function StatusPill({ label, items, onClick }) {
   const [open, setOpen] = useState(false);
   const list = items && items.length ? items : null;
   return (
     <span className="relative" onMouseEnter={() => list && setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button type="button" onClick={() => list && setOpen(!open)} aria-expanded={list ? open : undefined}
-        className={`px-2.5 py-0.5 rounded-full bg-white border border-stone-300 text-stone-800 ${list ? "cursor-pointer hover:bg-stone-50" : "cursor-default"}`}>
+      <button type="button" onClick={() => (onClick ? onClick() : list && setOpen(!open))} aria-expanded={list ? open : undefined}
+        className={`px-2.5 py-0.5 rounded-full bg-white border border-stone-300 text-stone-800 ${list || onClick ? "cursor-pointer hover:bg-stone-50" : "cursor-default"}`}>
         <span className="text-emerald-600 font-semibold">✓</span> {label}
       </button>
       {open && list && (
@@ -1010,26 +1069,25 @@ function StatusPill({ label, items }) {
 // The counter at the top, on dark green: 3 tiles (tickets handled, time saved, money saved), then Before / Now.
 function ValueBar({ value: v, cur, onAssume, onHelp, community, officeHours }) {
   const slower = v.before !== null && v.now !== null && v.now > v.before;
+  // Under Time saved and Cost saved: the same pace over a month (week × 4.33).
   const tiles = [
-    [String(v.handled), "Tickets handled"],
-    [`~${Math.round(v.minutes)} min`, "Time saved"],
-    [`≈ ${cur}${Math.round(v.money)}`, "Cost saved"],
+    [String(v.handled), "Tickets handled", null],
+    [`~${Math.round(v.minutes)} min`, "Time saved", `~${fmtHours((v.minutes * WEEKS_PER_MONTH) / 60)} h a month`],
+    [`≈ ${cur}${Math.round(v.money)}`, "Cost saved", `≈ ${cur}${Math.round(v.money * WEEKS_PER_MONTH)} a month`],
   ];
   const chip = "px-2 py-0.5 rounded-full bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50";
   return (
     <div className="mb-3 p-3 rounded-lg bg-emerald-800 text-white">
       <div className="grid grid-cols-3 divide-x divide-white/25">
-        {tiles.map(([n, label]) => (
+        {tiles.map(([n, label, month]) => (
           <div key={label} className="px-2 py-1 text-center">
             <p className="text-lg sm:text-2xl font-bold leading-tight">{n}</p>
             <p className="text-xs sm:text-sm text-emerald-50">{label}</p>
+            {month && <p className="mt-1 text-xs sm:text-sm font-bold">{month}</p>}
           </div>
         ))}
       </div>
-      <p className="mt-2 text-center text-sm text-emerald-50">
-        ≈ {cur}{Math.round(v.money * WEEKS_PER_MONTH)} and ~{fmtHours((v.minutes * WEEKS_PER_MONTH) / 60)} h a month at this pace
-      </p>
-      <div className="mt-2 pt-2 border-t border-white/25 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+      <div className="mt-3 pt-2 border-t border-white/25 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         {v.before !== null && !slower && (
           <p>
             Before: <strong>~{fmtHours(v.before)} h/week</strong><span className="text-emerald-200"> · </span>Now: <strong>~{fmtHours(v.now)} h/week</strong>
@@ -1266,7 +1324,8 @@ function Practice({ result, running, onRun, sample }) {
 // "Let my agent answer" needs a practice run first, and only works on a "Ready" topic.
 // "Suggested next": once a topic answers alone, the next Ready topic gets this badge when the share of the
 // first topic's tickets approved as is reaches config.readyThreshold. It says what it would add, in answers a month.
-function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth }) {
+const PRICING_URL = "https://www.gorgias.com/pricing";
+function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth, minutesPerTicket, included }) {
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -1277,9 +1336,12 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
   const trusted = !!(first && first.n && first.ok / first.n >= threshold);
   const another = trusted ? stats.find((s) => s.ready && !live.includes(s.k)) : null;
   const total = tickets.length || 15;
-  const gain = (s) => perMonth > 0
-    ? `about ${Math.max(1, Math.round((s.n / total) * perMonth))} more messages a month`
-    : `about ${s.n} of every ${total} messages`;
+  // The benefit first, then the plan as a plain explanation. No price, no discount.
+  const gain = (s) => {
+    if (!(perMonth > 0)) return `about ${s.n} of every ${total} messages answered for you`;
+    const x = Math.max(1, Math.round((s.n / total) * perMonth));
+    return `about ${x} more messages a month answered for you, ~${fmtHours((x * minutesPerTicket) / 60)} h back in your month`;
+  };
   return (
     <section>
       <p className="mb-2 text-stone-600">Conversation topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
@@ -1314,7 +1376,10 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
             )}
           </div>
           {another === s && (
-            <p className="mt-2 text-sm text-emerald-900">Let your agent answer this too: {gain(s)}, answered for you.</p>
+            <p className="mt-2 text-sm text-emerald-900">
+              Let your agent answer this too: {gain(s)}. Your plan covers {included} automated answers:{" "}
+              <a href={PRICING_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium hover:text-emerald-700">see the plans that fit →</a>
+            </p>
           )}
           {!live.includes(s.k) && s.ready && !practiced && (
             <p className="mt-2 text-xs text-stone-600">Run a practice run first (above).</p>
