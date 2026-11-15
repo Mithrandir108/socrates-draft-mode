@@ -296,17 +296,18 @@ const writeSession = (v) => { try { localStorage.setItem(SESSION_KEY, JSON.strin
 const DECISION = { answer: "Your agent answers", needs_you: "Needs you" };
 
 // A card without a link (Gaia): its button only shows a short message on the card. No link, no chat.
+// A card with gaia: true takes Gaia's look (very light salmon background, Ask Gaia button opening Gaia).
 function ResourceCard({ r }) {
   const [open, setOpen] = useState(false);
   if (!r) return null;
   return (
-    <div className="p-3 rounded-lg border bg-white">
+    <div className={`p-3 rounded-lg border ${r.gaia ? "bg-[#FFF1EC] border-[#FFD3C4]" : "bg-white"}`}>
       <div className="flex items-center gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium">{r.title}{!r.url && r.note && <span className="ml-2 text-[11px] font-normal text-stone-500">{r.note}</span>}</p>
           <p className="text-xs text-stone-600">{r.why}</p>
         </div>
-        {r.url ? (
+        {r.gaia ? <GaiaLink label={r.cta} small /> : r.url ? (
           <a href={r.url} target="_blank" rel="noopener noreferrer"
             className="shrink-0 px-3 py-1.5 rounded-full border border-sky-200 bg-sky-100 text-sky-900 text-xs hover:bg-sky-200">{r.cta} ↗</a>
         ) : r.cta ? (
@@ -315,6 +316,20 @@ function ResourceCard({ r }) {
       </div>
       {open && r.message && <p className="mt-2 text-xs p-2 rounded bg-stone-100 text-stone-700">{r.message}</p>}
     </div>
+  );
+}
+
+// Gaia's look: the orb's gradient (light salmon → coral) with dark text, and a small orb on the left.
+const GAIA_URL = "https://www.gorgias.com/gaia";
+const GAIA_BTN = "inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#FFD3C4] to-[#FF977F] text-[#1A1A1A] font-medium hover:brightness-95";
+function GaiaOrb() {
+  return <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-[#FFD3C4] to-[#FF977F] ring-1 ring-[#1A1A1A]/30" aria-hidden="true" />;
+}
+function GaiaLink({ label = "Ask Gaia", small = false }) {
+  return (
+    <a href={GAIA_URL} target="_blank" rel="noopener noreferrer" className={`shrink-0 ${small ? "px-3 py-1.5 text-xs" : "px-4 py-1.5 text-sm"} ${GAIA_BTN}`}>
+      <GaiaOrb />{label}
+    </a>
   );
 }
 
@@ -796,7 +811,7 @@ function App() {
           <h1 className="text-xl sm:text-2xl font-semibold truncate">{store.name}</h1>
         </div>
         <div className="shrink-0 flex items-center gap-2">
-          <AskGaia gaia={resources.find((r) => r.id === "r9")} />
+          <GaiaLink />
           <button onClick={() => setShowHelp(true)} className={`px-4 py-1.5 text-sm ${BLUE}`}>Help & learn</button>
         </div>
       </header>
@@ -1016,33 +1031,6 @@ function App() {
         </div>
       )}
     </div>
-  );
-}
-
-// "Ask Gaia" in the header: coral pill (#FF7A59, dark text for contrast 6.8:1) with a small round dot.
-// A click opens the same short message as the Gaia card. No link, no chat.
-function AskGaia({ gaia }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
-  }, [open]);
-  if (!gaia) return null;
-  return (
-    <span ref={ref} className="relative">
-      <button onClick={() => setOpen(!open)} aria-expanded={open}
-        className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#FF7A59] text-[#1A1A1A] text-sm font-medium hover:bg-[#F2694A]">
-        <span className="w-2 h-2 rounded-full bg-[#1A1A1A]" aria-hidden="true" />Ask Gaia
-      </button>
-      {open && (
-        <span className="absolute right-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-lg bg-white border border-stone-200 shadow-lg text-xs text-stone-700 block">
-          {gaia.message}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -1322,7 +1310,7 @@ function Practice({ result, running, onRun, sample }) {
 }
 
 // "Let my agent answer" needs a practice run first, and only works on a "Ready" topic.
-// "Suggested next": once a topic answers alone, the next Ready topic gets this badge when the share of the
+// "Your next win": once a topic answers alone, the next Ready topic gets this badge when the share of the
 // first topic's tickets approved as is reaches config.readyThreshold. It says what it would add, in answers a month.
 const PRICING_URL = "https://www.gorgias.com/pricing";
 function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, next, ownerFirstName, practiced, threshold, perMonth, minutesPerTicket, included }) {
@@ -1336,11 +1324,11 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
   const trusted = !!(first && first.n && first.ok / first.n >= threshold);
   const another = trusted ? stats.find((s) => s.ready && !live.includes(s.k)) : null;
   const total = tickets.length || 15;
-  // The benefit first, then the plan as a plain explanation. No price, no discount.
+  // The benefit first; the plan only as a small note. No price, no discount, no "plan" in the link.
   const gain = (s) => {
-    if (!(perMonth > 0)) return `about ${s.n} of every ${total} messages answered for you`;
+    if (!(perMonth > 0)) return `About ${s.n} of every ${total} customer questions answered for you.`;
     const x = Math.max(1, Math.round((s.n / total) * perMonth));
-    return `about ${x} more messages a month answered for you, ~${fmtHours((x * minutesPerTicket) / 60)} h back in your month`;
+    return `About ${x} more customer questions answered for you every month: ~${fmtHours((x * minutesPerTicket) / 60)} hours back to grow your store.`;
   };
   return (
     <section>
@@ -1355,7 +1343,7 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 whitespace-nowrap">Stays with you</span>
                   : live.includes(s.k) ? null
                   : another === s
-                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white whitespace-nowrap">Suggested next</span>
+                  ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-[#FFF3C4] text-[#1A1A1A] font-medium whitespace-nowrap">Your next win</span>
                   : s.ready
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>
                   : <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 whitespace-nowrap">Review {s.left} more{s.needsYouLeft ? ` · ${s.needsYouLeft} Needs you` : ""}</span>}
@@ -1376,10 +1364,15 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
             )}
           </div>
           {another === s && (
-            <p className="mt-2 text-sm text-emerald-900">
-              Let your agent answer this too: {gain(s)}. Your plan covers {included} automated answers:{" "}
-              <a href={PRICING_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium hover:text-emerald-700">see the plans that fit →</a>
-            </p>
+            <div className="mt-3 p-3 rounded-lg bg-emerald-50 flex gap-3 text-sm text-[#1A1A1A]">
+              <span className="text-emerald-700 text-lg leading-none" aria-hidden="true">↗</span>
+              <div className="min-w-0">
+                <p className="font-bold">Fuel your growth: hand this over next</p>
+                <p className="mt-0.5">{gain(s)}</p>
+                <a href={PRICING_URL} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 font-medium underline text-emerald-800 hover:text-emerald-900">Grow together →</a>
+                <p className="mt-1 text-xs text-stone-500">Your current plan includes {included} automated answers a month.</p>
+              </div>
+            </div>
           )}
           {!live.includes(s.k) && s.ready && !practiced && (
             <p className="mt-2 text-xs text-stone-600">Run a practice run first (above).</p>
