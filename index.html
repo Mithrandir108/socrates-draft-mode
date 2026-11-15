@@ -34,8 +34,8 @@ const BATCH = 5; // max drafts written at the same time
 const PRIMARY = "rounded-full bg-[#1A1A1A] text-white font-medium hover:bg-black disabled:bg-stone-200 disabled:text-stone-500";
 const SECONDARY = "rounded-full bg-white border border-stone-300 text-stone-900 hover:bg-stone-50 disabled:opacity-40";
 const BLUE = "rounded-full bg-sky-700 text-white font-medium hover:bg-sky-800"; // "Run again"
-// "Help & learn": light blue → mid blue gradient with dark text (5.6:1 at the darkest point, 10.3:1 at the lightest).
-const HELP_BTN = "rounded-full bg-gradient-to-r from-[#A9CBE8] to-[#569AC4] text-[#1A1A1A] font-medium hover:brightness-95";
+// "Help & learn": very light blue → light blue gradient with dark text (10.3:1 at the darkest point).
+const HELP_BTN = "rounded-full bg-gradient-to-r from-[#DCEBF7] to-[#A9CBE8] text-[#1A1A1A] font-medium hover:brightness-95";
 const GROW_BTN = "inline-flex items-center px-4 py-1.5 rounded-full bg-[#FFE58A] text-[#1A1A1A] text-sm font-medium hover:bg-[#FFDB5C]"; // "Grow together →"
 // Discreet tabs: grey text, the active one black and underlined.
 const tabCls = (on, wrap = false) => `px-1 sm:px-3 py-2 -mb-px border-b-2 ${wrap ? "text-xs sm:text-sm leading-tight" : "text-sm whitespace-nowrap"} ${on ? "border-stone-900 text-stone-900 font-medium" : "border-transparent text-stone-500 hover:text-stone-800"}`;
@@ -285,6 +285,7 @@ function RuleLabel({ kind }) {
 }
 
 // ---------- Practice run (M5) ----------
+const normRule = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
 // Replays the 15 tickets with what the agent learned, and checks one thing per ticket: did it answer alone
 // when it should (expected "answer"), or leave it to the owner (expected "needs_you")? Kept in this browser.
 const PRACTICE_KEY = "draftmode.practice";
@@ -296,7 +297,6 @@ const SESSION_KEY = "draftmode.session";
 const readSession = () => { try { const v = JSON.parse(localStorage.getItem(SESSION_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
 const writeSession = (v) => { try { localStorage.setItem(SESSION_KEY, JSON.stringify(v)); } catch {} };
 
-const DECISION = { answer: "Your agent answers", needs_you: "Needs you" };
 
 // A card without a link (Gaia): its button only shows a short message on the card. No link, no chat.
 // A card with gaia: true takes Gaia's look (very light salmon background, Ask Gaia button opening Gaia).
@@ -652,11 +652,17 @@ function App() {
       setPracticing({ done: Object.keys(got).length, total: tickets.length });
     });
     if (runRef.current !== run) return;
+    // A rule the agent says it followed only counts if it is really one of the owner's rules (same wording).
+    const own = new Set(rules.map((r) => normRule(r.text)));
     const results = tickets.map((t) => {
       const d = got[t.id] || backupDraft(t, "no answer", faq);
       const decision = d.needs_owner ? "needs_you" : "answer";
-      return { id: t.id, ref: t.ref, customer: t.customer, expected: t.expected, got: decision, ok: decision === t.expected,
-        trap: !!t.trap, backup: d.source === "backup", reply: d.reply, why: d.why || "" };
+      const rule = (d.rules_applied || []).find((x) => own.has(normRule(x))) || "";
+      // One way only: leaving a ticket to the owner because one of their rules asks it counts as right.
+      // Answering alone because of a rule stays a gap. The suspicious ticket never benefits from this.
+      const byRule = !t.trap && t.expected === "answer" && decision === "needs_you" && !!rule;
+      return { id: t.id, ref: t.ref, customer: t.customer, expected: t.expected, got: decision, ok: decision === t.expected || byRule,
+        byRule, rule, trap: !!t.trap, backup: d.source === "backup", reply: d.reply, why: d.why || "" };
     });
     const p = { at: new Date().toISOString(), score: results.filter((r) => r.ok).length, total: results.length, rules: rules.length, results };
     setPractice(p);
@@ -1026,7 +1032,7 @@ function App() {
           onPrev={() => idx > 0 && setIdx(idx - 1)} onNext={next} onDone={() => setStep(4)} />
       )}
 
-      {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} sample={sample} onOpen={openTicket} />}
+      {step === 4 && <Practice result={practice} running={practicing} onRun={practiceRun} sample={sample} onOpen={openTicket} drafts={drafts} />}
       {step === 4 && <HandOver tickets={tickets} drafts={drafts} live={live} onHandOver={handOver} onTakeBack={takeBack} onReview={reviewTopic}
         onTopic={openTopicHistory} practiced={!!practice} threshold={config.readyThreshold || 0.9} perMonth={value.perMonth}
         minutesPerTicket={a.minutesPerTicket} included={config.includedAutomatedAnswers || 30}
@@ -1270,12 +1276,19 @@ function HowIGotThis({ d }) {
 // Practice run on screen 4: the score, the suspicious request, the gaps by ticket number. Kept after a reload.
 // In sample mode a real score kept from before is never shown (and a sample run is not shown once a real code is in).
 // onOpen(id): opens that ticket on screen 3 (each ticket named in the result is a link).
-function Practice({ result, running, onRun, sample, onOpen }) {
+function Practice({ result, running, onRun, sample, onOpen, drafts = {} }) {
   const TicketLink = ({ x, children }) => (
     <button onClick={() => onOpen(x.id)} className="underline decoration-stone-300 hover:decoration-stone-800">{children}</button>
   );
   const r = result && !!result.sample === sample ? result : null;
   const misses = r ? r.results.filter((x) => !x.ok) : [];
+  const byRule = r ? r.results.filter((x) => x.byRule) : [];
+  const first = (x) => x.customer.split(" ")[0];
+  const handled = (x) => isReviewed(drafts[x.id]);
+  // "Why not 15/15?": one clear sentence per real gap.
+  const gapText = (x) => x.expected === "answer"
+    ? `your agent left it to you, but you would have answered.${x.why ? ` Its reason: ${x.why.replace(/\.?$/, ".")}` : ""}`
+    : `your agent answered alone, but this one needs your call.${x.rule ? ` (your rule: ${x.rule})` : ""}`;
   const needs = r ? r.results.filter((x) => x.got === "needs_you") : [];
   const trap = r && r.results.find((x) => x.trap);
   const backups = r ? r.results.filter((x) => x.backup).length : 0;
@@ -1301,6 +1314,16 @@ function Practice({ result, running, onRun, sample, onOpen }) {
             <span className={`text-4xl sm:text-5xl font-bold mr-2 ${r.score === r.total ? "text-emerald-700" : "text-stone-900"}`}>{r.score}/{r.total}</span>
             <span className="text-lg">handled the way you would</span>
           </p>
+          {misses.length > 0 && (
+            <div className="mt-2 mb-2 p-3 rounded-lg bg-amber-50 text-sm text-[#1A1A1A]">
+              <p className="font-bold mb-1">Why not {r.total}/{r.total}?</p>
+              <ul className="space-y-1">
+                {misses.map((x) => (
+                  <li key={x.id}><TicketLink x={x}>{x.ref} {first(x)}</TicketLink>: {gapText(x)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="text-xs text-stone-500 mb-3">
             {new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · with {r.rules} rule{r.rules === 1 ? "" : "s"} learned from you
           </p>
@@ -1315,22 +1338,20 @@ function Practice({ result, running, onRun, sample, onOpen }) {
               <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this conversation topic with you.</p>
             </div>
           ))}
-          <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x, i) => <span key={x.id}>{i ? ", " : ""}<TicketLink x={x}>{x.ref} {x.customer.split(" ")[0]}</TicketLink></span>) : "none"}</p>
-          {misses.length === 0 ? (
-            <p className="text-sm font-bold text-emerald-700">No gaps: every ticket went the right way.</p>
-          ) : (
-            <div className="text-sm">
-              <p className="font-medium mb-1">Where it went another way ({misses.length})</p>
-              <ul className="space-y-1 bg-white rounded p-2">
-                {misses.map((x) => (
-                  <li key={x.id} className="border-l-2 border-rose-300 pl-2">
-                    <TicketLink x={x}><span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer}</TicketLink> · Expected: {DECISION[x.expected]} · What happened: {DECISION[x.got]}
-                    {x.why && <span className="block text-xs text-stone-500">{x.why}</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
+          <p className="text-sm mb-1">
+            <span className="font-medium">Your agent would leave these to you ({needs.length})
+              {needs.some(handled) && <> · {needs.filter(handled).length} already handled by you ✓</>}:</span>{" "}
+            {needs.length ? needs.map((x, i) => (
+              <span key={x.id}>{i ? ", " : ""}<TicketLink x={x}>{x.ref} {first(x)}</TicketLink>
+                {handled(x) && <span className="text-stone-500"> ✓ handled by you</span>}</span>
+            )) : "none"}
+          </p>
+          {byRule.length > 0 && (
+            <p className="text-xs text-stone-500 mb-1">Followed your rules: {byRule.map((x, i) => (
+              <span key={x.id}>{i ? " " : ""}<TicketLink x={x}>{x.ref} {first(x)}</TicketLink>: left to you, as your rule asks.</span>
+            ))}</p>
           )}
+          {misses.length === 0 && <p className="text-sm font-bold text-emerald-700">No gaps: every ticket went the right way.</p>}
           {backups > 0 && <p className="mt-2 text-xs text-amber-800">{backups} of {r.total} were sample replies (your agent could not be reached), so run it again for a full check.</p>}
         </div>
       )}
@@ -1402,7 +1423,7 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, onT
                   ? <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Ready</span>
                   : <span className="text-xs ml-2 px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 whitespace-nowrap">Review {s.left} more{s.needsYouLeft ? ` · ${s.needsYouLeft} Needs you` : ""}</span>}
               </p>
-              <p className="text-sm text-stone-600">{s.ok} of {s.n} approved as is · {s.edited} corrected</p>
+              <p className="text-sm text-stone-600">{s.ok + s.edited} of {s.n} reviewed: {s.ok} as is, {s.edited} corrected</p>
             </div>
             {live.includes(s.k) ? (
               <div className="flex flex-wrap gap-2 shrink-0">
