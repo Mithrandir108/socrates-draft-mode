@@ -213,3 +213,34 @@ test("rules: kind tone and kind limit change the instruction and come back with 
     assert.strictEqual(r.body.kind, kind);
   }
 });
+
+// ---------- Empty answer form: precise reason, light retry ----------
+test("empty form: submit_draft cut off comes back as empty_form with the stop reason", async () => {
+  global.fetch = async () => ({ ok: true, json: async () => ({ stop_reason: "max_tokens", content: [use("submit_draft", {})] }) });
+  const r = await drafts({ mode: "draft", ticket: { id: "t1" } });
+  assert.strictEqual(r.status, 502);
+  assert.strictEqual(r.body.reason, "empty_form");
+  assert.match(r.body.detail, /stop: max_tokens/);
+});
+
+test("length limit: room for the full answer form", async () => {
+  const sent = fakeClaude([[use("submit_draft", FORM)]]);
+  await drafts({ mode: "draft", ticket: { id: "t1" } });
+  assert.ok(sent[0].max_tokens >= 2000);
+});
+
+test("light mode: the code reads order, policy and FAQ, then 1 call for the form only", async () => {
+  const sent = fakeClaude([[use("submit_draft", { ...FORM, faq_used: ["f3"], rules_applied: [] })]]);
+  const r = await drafts({ mode: "draft", light: true, ticket: { id: "t11" } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(sent.length, 1);
+  assert.deepStrictEqual(sent[0].tools.map((t) => t.name), ["submit_draft"]);
+  assert.deepStrictEqual(sent[0].tool_choice, { type: "tool", name: "submit_draft" });
+  assert.match(sent[0].messages[0].content, /<store_data>[\s\S]*What are the socks made of/);
+  assert.ok(r.body.plan.includes("From your FAQ: “What are the socks made of?”"));
+
+  const sent2 = fakeClaude([[use("submit_draft", FORM)]]);
+  await drafts({ mode: "draft", light: true, ticket: { id: "t1" } });
+  assert.match(sent2[0].messages[0].content, /1Z84A0E20391/);
+  assert.match(sent2[0].messages[0].content, /Standard delivery/);
+});
