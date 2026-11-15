@@ -1,12 +1,13 @@
 {
   "currency": "$",
   "value": {
-    "laborCostPerTicket": 13.0,
-    "aiCostPerTicket": 1.5,
+    "hourValue": 25,
     "minutesPerTicket": 5,
-    "source": "Time saved: $52,000 a year per support person and 2,000 messages a month for 6 people (Gorgias ROI calculator defaults), so about $13 per message. Agent cost: $1.50 per answer, the public price beyond your plan (a careful guess; the ROI calculator uses $0.90). 5 minutes per message is our own guess. Change any of them to match your store."
+    "aiCostPerTicket": 1.5,
+    "source": "Your time: $25 an hour by default, change it to yours. Your agent: $1.50 per answer beyond your plan (Gorgias public pricing). 5 minutes per message is our own guess."
   },
   "readyThreshold": 0.9,
   "firstBatch": 5,
+  "includedAutomatedAnswers": 30,
   "model": "set MODEL in Netlify (default claude-haiku-5-5)"
 }

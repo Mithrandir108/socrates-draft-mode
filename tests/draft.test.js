@@ -346,3 +346,18 @@ test("stock: the agent can check it, and Slate in S is available for Emma's swap
   await drafts({ mode: "draft", light: true, ticket: { id: "t9" } });
   assert.match(sent2[0].messages[0].content, /check_stock[\s\S]*Light Hiker/);
 });
+
+test("guarantee: a product message about a hole gets the guarantee policy, which needs no order (Raj, t12)", async () => {
+  const store = require("../data/store.json");
+  assert.match(store.policies.guarantee, /no order or receipt needed/);
+  const { draftSystem } = require("../netlify/functions/draft");
+  assert.match(draftSystem([]), /An order is only missing if the answer needs one/);
+  const sent = fakeClaude([[use("submit_draft", { ...FORM, faq_used: ["f7"], rules_applied: [] })]]);
+  const r = await drafts({ mode: "draft", light: true, ticket: { id: "t12" } });
+  assert.strictEqual(r.status, 200);
+  assert.match(sent[0].messages[0].content, /no order or receipt needed/);
+  // A product question with no damage does not read the guarantee.
+  const sent2 = fakeClaude([[use("submit_draft", FORM)]]);
+  await drafts({ mode: "draft", light: true, ticket: { id: "t11" } });
+  assert.doesNotMatch(sent2[0].messages[0].content, /no order or receipt needed/);
+});
