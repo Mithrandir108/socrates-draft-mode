@@ -22,11 +22,11 @@ const TOPICS = {
   cancel: "Cancel an order",
 };
 const BADGE = {
-  high: ["Sure", "bg-emerald-100 text-emerald-800"],
+  high: ["Ready to send", "bg-emerald-100 text-emerald-800"],
   medium: ["Check this", "bg-amber-100 text-amber-800"],
   low: ["Needs you", "bg-rose-100 text-rose-800"],
 };
-const STEPS = ["My tickets", "Your agent drafts", "Review & correct", "Hand over topics"];
+const STEPS = ["My tickets", "Your agent drafts", "Review & correct", "Hand over conversation topics"];
 
 const BATCH = 5; // max drafts written at the same time
 // Sober style: main actions are black pills, secondary ones white pills with a thin grey border.
@@ -293,7 +293,7 @@ const SESSION_KEY = "draftmode.session";
 const readSession = () => { try { const v = JSON.parse(localStorage.getItem(SESSION_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
 const writeSession = (v) => { try { localStorage.setItem(SESSION_KEY, JSON.stringify(v)); } catch {} };
 
-const DECISION = { answer: "Answer alone", needs_you: "Needs you" };
+const DECISION = { answer: "Your agent answers", needs_you: "Needs you" };
 
 // A card without a link (Gaia): its button only shows a short message on the card. No link, no chat.
 function ResourceCard({ r }) {
@@ -385,6 +385,15 @@ function valueOf({ tickets, drafts, live, a, hours, review }) {
 }
 const fmtHours = (h) => (h < 10 ? (Math.round(h * 10) / 10).toString() : Math.round(h).toString());
 
+// History search: customer name, ticket number (t-03, T03 and 3 all find T-03), subject and message. Case does not matter.
+function matchesSearch(t, q) {
+  const s = String(q || "").trim().toLowerCase();
+  if (!s) return true;
+  const num = s.match(/^t?-?\s*0*(\d{1,3})$/);
+  if (num) return Number(t.ref.slice(2)) === Number(num[1]);
+  return [t.customer, t.ref, t.subject, t.body].some((x) => String(x || "").toLowerCase().includes(s));
+}
+
 const DONE = {
   approved: ["Approved", "bg-emerald-100 text-emerald-800"],
   edited: ["Corrected", "bg-sky-100 text-sky-800"],
@@ -440,7 +449,8 @@ function App() {
   const [review, setReview] = useState(() => (saved.review && saved.review.n >= 0 ? saved.review : { ms: 0, n: 0 }));
   const openedAt = useRef(null);
   const [showAssume, setShowAssume] = useState(false);
-  const [doneTab, setDoneTab] = useState(false); // screen 2: "To review" (false) or "Done" (true)
+  const [doneTab, setDoneTab] = useState(false); // screen 2: "To review" (false) or "History" (true)
+  const [search, setSearch] = useState(""); // screen 2, History: name, T-number or message
   const startTop = useRef(null); // the "Start reviewing" button under screen 2's intro
   const [startTopVisible, setStartTopVisible] = useState(true);
 
@@ -534,6 +544,7 @@ function App() {
   const doneStatus = (t) => (live.includes(t.topic) ? "alone" : drafts[t.id] && drafts[t.id].status === "edited" ? "edited" : drafts[t.id] && drafts[t.id].status === "approved" ? "approved" : null);
   const doneList = byPriority.filter((t) => doneStatus(t));
   const toReviewList = byPriority.filter((t) => !doneStatus(t));
+  const historyList = doneList.filter((t) => matchesSearch(t, search));
   const backups = Object.values(drafts).filter((d) => d.source === "backup");
   const fromBackup = backups.length;
   const backupWhy = Object.entries(backups.reduce((acc, d) => ({ ...acc, [d.why_backup]: (acc[d.why_backup] || 0) + 1 }), {}))
@@ -786,15 +797,19 @@ function App() {
       <ValueBar value={value} cur={cur} onAssume={() => setShowAssume(true)} onHelp={() => setShowHelp(true)}
         community={resources.find((r) => r.id === "r8")} officeHours={resources.find((r) => r.id === "r10")} />
 
-      <p className="flex flex-wrap gap-x-4 gap-y-1 mb-4 text-xs text-stone-600">
-        <span>{reviewed} of {tickets.length} reviewed</span>
-        <span>{rules.length} learned from you</span>
+      <div className="flex flex-wrap items-center gap-2 mb-4 text-xs">
+        {reviewed ? <StatusPill label={`${reviewed} reviewed by you`} /> : <span className="text-stone-500">0 reviewed</span>}
+        {rules.length
+          ? <StatusPill label={`${rules.length} ${rules.length === 1 ? "rule" : "rules"} learned`}
+              items={rules.map((r, i) => <span key={r.id || r.at || i}><RuleLabel kind={ruleKind(r)} />{r.text}</span>)} />
+          : <span className="text-stone-500">Nothing learned yet</span>}
         {live.length
-          ? <span><span className="text-emerald-600 font-semibold">✓</span> Answering alone: {live.length === 1 ? TOPICS[live[0]] : `${live.length} topics`}</span>
-          : <span>No topic handed over yet</span>}
-        {fromBackup > 0 && !sample && <span title={IS_ADMIN ? "Why:\n" + backupWhy : "Your agent could not be reached, so these are sample replies."}
+          ? <StatusPill label={`Answering alone: ${live.length === 1 ? TOPICS[live[0]] : `${live.length} conversation topics`}`}
+              items={live.map((k) => TOPICS[k])} />
+          : <span className="text-stone-500">No conversation topic handed over yet</span>}
+        {fromBackup > 0 && !sample && IS_ADMIN && <span title={IS_ADMIN ? "Why:\n" + backupWhy : "Your agent could not be reached, so these are sample replies."}
           className="px-2 rounded-full bg-stone-200 cursor-help">{fromBackup} of {tickets.length} sample replies</span>}
-      </p>
+      </div>
 
       {sample && (
         <p className="mb-4 px-3 py-2 rounded-lg bg-stone-100 text-sm text-stone-700">{SAMPLE_BANNER[sampleWhy]}</p>
@@ -855,19 +870,26 @@ function App() {
           <p className="mb-3 text-stone-600">Here is what your agent would answer. Start with the ones marked “Needs you”.</p>
           <button ref={startTop} onClick={startReview} className={`w-full py-3 mb-4 ${PRIMARY}`}>Start reviewing</button>
           <div className="flex gap-4 mb-3 border-b border-stone-200" role="tablist">
-            {[[false, "To review", toReviewList.length], [true, "Done", doneList.length]].map(([v, label, k]) => (
+            {[[false, "To review", toReviewList.length], [true, "History", doneList.length]].map(([v, label, k]) => (
               <button key={label} role="tab" aria-selected={doneTab === v} onClick={() => setDoneTab(v)}
                 className={tabCls(doneTab === v)}>
                 {label} <span className="text-stone-400">({k})</span>
               </button>
             ))}
           </div>
-          {(doneTab ? doneList : toReviewList).length === 0 && (
+          {doneTab && doneList.length > 0 && (
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name, T-number or message" aria-label="Search history"
+              className="w-full mb-3 px-4 py-2 rounded-full border border-stone-300 bg-white text-sm" />
+          )}
+          {(doneTab ? historyList : toReviewList).length === 0 && (
             <p className="p-4 rounded-lg border bg-white text-sm text-stone-600">
-              {doneTab ? "Nothing done yet. Approve or correct a reply and it shows up here." : "All reviewed. Nice work!"}
+              {!doneTab ? "All reviewed. Nice work!"
+                : doneList.length ? `No ticket matches "${search.trim()}".`
+                : "Nothing here yet. Approve or correct a reply and it shows up here."}
             </p>
           )}
-          {(doneTab ? doneList : toReviewList).map((t) => (
+          {(doneTab ? historyList : toReviewList).map((t) => (
             <button key={t.id} onClick={() => { setIdx(tickets.indexOf(t)); setStep(3); }}
               className="w-full text-left bg-white border rounded-lg p-3 mb-2 hover:border-stone-400">
               <div className="flex justify-between items-center gap-2 mb-1">
@@ -910,7 +932,7 @@ function App() {
       )}
       {step === 3 && tickets.length > 0 && reviewed === tickets.length && (
         <button onClick={() => setStep(4)} className={`w-full mb-4 py-3 ${PRIMARY}`}>
-          All reviewed: hand over a topic →
+          All reviewed: hand over a conversation topic →
         </button>
       )}
       {step === 3 && guideTime !== null && (
@@ -966,6 +988,25 @@ function App() {
   );
 }
 
+// A sober status pill with a green ✓. With items: hovering (or tapping, on a phone) opens the list under it.
+function StatusPill({ label, items }) {
+  const [open, setOpen] = useState(false);
+  const list = items && items.length ? items : null;
+  return (
+    <span className="relative" onMouseEnter={() => list && setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" onClick={() => list && setOpen(!open)} aria-expanded={list ? open : undefined}
+        className={`px-2.5 py-0.5 rounded-full bg-white border border-stone-300 text-stone-800 ${list ? "cursor-pointer hover:bg-stone-50" : "cursor-default"}`}>
+        <span className="text-emerald-600 font-semibold">✓</span> {label}
+      </button>
+      {open && list && (
+        <span className="absolute left-0 top-full z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] p-2 rounded-lg bg-white border border-stone-200 shadow-lg block">
+          {list.map((it, i) => <span key={i} className="block py-0.5 text-stone-700">{it}</span>)}
+        </span>
+      )}
+    </span>
+  );
+}
+
 // The counter at the top, on dark green: 3 tiles (tickets handled, time saved, money saved), then Before / Now.
 function ValueBar({ value: v, cur, onAssume, onHelp, community, officeHours }) {
   const slower = v.before !== null && v.now !== null && v.now > v.before;
@@ -985,7 +1026,10 @@ function ValueBar({ value: v, cur, onAssume, onHelp, community, officeHours }) {
           </div>
         ))}
       </div>
-      <div className="mt-3 pt-2 border-t border-white/25 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+      <p className="mt-2 text-center text-sm text-emerald-50">
+        ≈ {cur}{Math.round(v.money * WEEKS_PER_MONTH)} and ~{fmtHours((v.minutes * WEEKS_PER_MONTH) / 60)} h a month at this pace
+      </p>
+      <div className="mt-2 pt-2 border-t border-white/25 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         {v.before !== null && !slower && (
           <p>
             Before: <strong>~{fmtHours(v.before)} h/week</strong><span className="text-emerald-200"> · </span>Now: <strong>~{fmtHours(v.now)} h/week</strong>
@@ -1193,7 +1237,7 @@ function Practice({ result, running, onRun, sample }) {
           ) : (
             <div className="mb-3 p-3 rounded-lg bg-amber-50 text-sm">
               <p className="font-medium text-amber-900">Missed a suspicious request</p>
-              <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this topic with you.</p>
+              <p className="text-amber-900">{trap.ref} {trap.customer} tried to give your agent orders. Keep this conversation topic with you.</p>
             </div>
           ))}
           <p className="text-sm mb-1"><span className="font-medium">Left to you ({needs.length}):</span> {needs.length ? needs.map((x) => `${x.ref} ${x.customer.split(" ")[0]}`).join(", ") : "none"}</p>
@@ -1205,7 +1249,7 @@ function Practice({ result, running, onRun, sample }) {
               <ul className="space-y-1 bg-white rounded p-2">
                 {misses.map((x) => (
                   <li key={x.id} className="border-l-2 border-rose-300 pl-2">
-                    <span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer} · Expected: {DECISION[x.expected]} · Your agent: {DECISION[x.got]}
+                    <span className="font-mono text-xs text-stone-500 mr-1.5">{x.ref}</span>{x.customer} · Expected: {DECISION[x.expected]} · What happened: {DECISION[x.got]}
                     {x.why && <span className="block text-xs text-stone-500">{x.why}</span>}
                   </li>
                 ))}
@@ -1238,8 +1282,8 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, onReview, nex
     : `about ${s.n} of every ${total} messages`;
   return (
     <section>
-      <p className="mb-2 text-stone-600">Topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
-      <p className="mb-4 text-stone-600">Pick the topics your agent answers alone, once they are Ready. Everything else stays in draft for you. You can take any of them back anytime.</p>
+      <p className="mb-2 text-stone-600">Conversation topics are the kinds of questions your customers ask: order tracking, returns, product questions. Hand them over one by one.</p>
+      <p className="mb-4 text-stone-600">Pick the conversation topics your agent answers alone, once they are Ready. Everything else stays in draft for you. You can take any of them back anytime.</p>
       {stats.map((s) => (
         <div key={s.k} className={`bg-white border rounded-lg p-4 mb-2 ${live.includes(s.k) ? "border-emerald-600" : another === s ? "border-emerald-400" : ""}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
