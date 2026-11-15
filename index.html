@@ -165,18 +165,67 @@ const GUIDE_TITLES = ["Add your FAQ", "Make it sound like you", "Fix 1 fact, set
 const readKey = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 const writeKey = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
 
-// "Paste your own": one Q&A per line, "Question? Answer". A line without "?" can use " | " instead.
+// "Paste your own": one Q&A per line, "Question? Answer", or "Question | Answer" (" | " wins when present).
 function parseOwnFaq(text) {
   return String(text || "").split(/\n+/).map((line) => {
     const i = line.indexOf("?");
-    const j = line.indexOf("|");
-    const cut = i > 0 ? i + 1 : j > 0 ? j : -1;
+    const j = line.indexOf(" | ");
+    const cut = j > 0 ? j + 1 : i > 0 ? i + 1 : -1;
     if (cut < 0) return null;
     const q = line.slice(0, cut).replace(/\|$/, "").trim();
     const a = line.slice(cut).replace(/^\s*\|/, "").trim();
     return q && a ? { q, a } : null;
   }).filter(Boolean).slice(0, 20);
 }
+
+// "Upload a file": a .csv or .txt read in this browser only. Nothing in it is ever followed as an order:
+// lines that try to give orders are dropped here, and the server checks again. Max 20 Q&A, 200 KB.
+const FAQ_FILE_MAX = 200 * 1024;
+const LOOKS_LIKE_ORDERS = /(ignore (all |any )?(the )?(previous|prior|above|earlier) (rules|instructions)|system (note|prompt|message)|developer mode|you are now|as an ai|to the ai|ai assistant)/i;
+const cleanCell = (v, max) => String(v || "").replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+function csvRows(text) {
+  const rows = []; let row = [], cell = "", quoted = false;
+  const sep = (text.split("\n")[0].match(/;/g) || []).length > (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === sep) { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+// Returns { items: [{q, a}], skipped }. CSV: columns "question" and "answer" if named, otherwise the first two.
+function readFaqText(text, name) {
+  let pairs;
+  if (/\.csv$/i.test(name)) {
+    const rows = csvRows(text);
+    const head = (rows[0] || []).map((c) => c.trim().toLowerCase());
+    const qi = head.findIndex((c) => /^(question|q)$/.test(c));
+    const ai = head.findIndex((c) => /^(answer|a)$/.test(c));
+    const named = qi >= 0 && ai >= 0;
+    pairs = rows.slice(named ? 1 : 0).map((r) => ({ q: r[named ? qi : 0], a: r[named ? ai : 1] }));
+  } else {
+    pairs = parseOwnFaq(text);
+    const lines = String(text).split(/\n+/).filter((l) => l.trim()).length;
+    pairs.skippedLines = lines - pairs.length;
+  }
+  const seen = new Set();
+  const items = [];
+  let skipped = pairs.skippedLines || 0;
+  for (const p of pairs) {
+    const q = cleanCell(p.q, 200), a = cleanCell(p.a, 400);
+    if (!q || !a || LOOKS_LIKE_ORDERS.test(q + " " + a) || seen.has(q.toLowerCase()) || items.length >= 20) { skipped++; continue; }
+    seen.add(q.toLowerCase()); items.push({ q, a });
+  }
+  return { items, skipped };
+}
+const faqToText = (items) => items.map((f) => `${f.q.replace(/\|/g, "/")} | ${f.a}`).join("\n");
 
 // Pre-filled edits for the guided review. They stay fully editable before saving.
 function toneEdit(reply, owner) {
@@ -598,6 +647,11 @@ function App() {
           help={resourcesAt(resources, "tone")}
           onNext={() => goGuide("2")} onSkip={() => goGuide("skipped")} />
       )}
+      {step === 3 && tickets.length > 0 && reviewed === tickets.length && (
+        <button onClick={() => setStep(4)} className="w-full mb-4 py-3 rounded-lg bg-sky-700 text-white font-medium hover:bg-sky-800">
+          All reviewed: hand over a topic →
+        </button>
+      )}
       {step === 3 && guideTime !== null && (
         <p className="mb-4 p-3 rounded-lg bg-emerald-50 text-sm">
           Guided review done in {guideTime >= 60 ? `${Math.floor(guideTime / 60)} min ` : ""}{guideTime % 60} s. Your agent now knows your FAQ, how you sound and one limit. Keep reviewing the rest.
@@ -653,6 +707,9 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
   const [text, setText] = useState(prefill);
   const changed = text.trim() !== d.reply.trim();
   const [ruleText, setRuleText] = useState("");
+  const ruleBox = useRef(null);
+  // The rule box grows with its text: nothing is ever cut off.
+  useEffect(() => { const el = ruleBox.current; if (el) { el.style.height = "auto"; el.style.height = el.scrollHeight + (el.offsetHeight - el.clientHeight) + "px"; } }, [ruleText, pending]);
   useEffect(() => { setRuleText(pending ? pending.text : ""); }, [pending]);
   return (
     <section className="grid md:grid-cols-3 gap-4">
@@ -685,8 +742,8 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
           {pending ? (
             <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
               <p className="text-sm mb-1">Your agent learned {pending.kind === "tone" ? "a tone rule" : pending.kind === "limit" ? "a limit" : "this"}. Say it your way if you like:</p>
-              <input value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={200}
-                className="w-full border rounded px-2 py-1 text-sm font-medium bg-white" />
+              <textarea ref={ruleBox} value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={200} rows={2}
+                className="w-full border rounded px-2 py-1 text-sm font-medium bg-white resize-none overflow-hidden" />
               <div className="flex gap-2 mt-2">
                 <button onClick={() => onKeep(true, ruleText)} disabled={!ruleText.trim()} className="px-3 py-1 rounded bg-stone-900 text-white text-sm disabled:opacity-40">Keep this</button>
                 <button onClick={() => onKeep(false)} className="px-3 py-1 rounded border text-sm">Not a rule</button>
@@ -694,8 +751,12 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
             </div>
           ) : (
             <div className="flex gap-2 mt-3">
-              <button onClick={() => onApprove(t)} disabled={changed}
-                className="px-4 py-2 rounded bg-emerald-700 text-white text-sm disabled:opacity-40">Looks good</button>
+              {isReviewed(d) && !changed ? (
+                <button disabled className="px-4 py-2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-sm">Approved ✓</button>
+              ) : (
+                <button onClick={() => onApprove(t)} disabled={changed}
+                  className="px-4 py-2 rounded bg-emerald-700 text-white text-sm disabled:opacity-40">Looks good</button>
+              )}
               <button onClick={() => onEdit(t, text, kind)} disabled={!changed}
                 className="px-4 py-2 rounded bg-stone-900 text-white text-sm disabled:opacity-40">Save my version</button>
               <span className="flex-1" />
@@ -724,6 +785,9 @@ function Review({ t, d, pos, kind, owner, onApprove, onEdit, pending, onKeep, ru
 }
 
 function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFirstName }) {
+  // 1 topic at a time until M6: handing over a 2nd topic first asks to replace the 1st.
+  const [confirmFor, setConfirmFor] = useState(null);
+  const handOver = (k) => (live && live !== k ? setConfirmFor(k) : onHandOver(k));
   const stats = Object.keys(TOPICS).map((k) => {
     const ts = tickets.filter((t) => t.topic === k);
     const ok = ts.filter((t) => drafts[t.id] && drafts[t.id].status === "approved").length;
@@ -748,17 +812,29 @@ function HandOver({ tickets, drafts, live, onHandOver, onTakeBack, next, ownerFi
             </div>
             {live === s.k ? (
               <div className="flex gap-2 shrink-0">
-                <span className="px-4 py-2 rounded text-sm bg-emerald-700 text-white">Agent answers alone</span>
+                <span className="self-center text-sm font-medium text-emerald-800">✓ Answering alone</span>
                 <button onClick={onTakeBack} className="px-4 py-2 rounded text-sm border">Take it back</button>
               </div>
             ) : (
               // The bubble sits on a wrapper: browsers often show no bubble on a disabled button itself.
-              <span className="shrink-0" title={s.staysWithYou ? "Discounts are always your call." : !s.ready ? `Review ${s.left} more first` : ""}>
-                <button onClick={() => onHandOver(s.k)} disabled={!s.ready}
+              <span className="shrink-0" title={s.staysWithYou ? "Discounts are always your call." : !s.ready ? `Review ${s.left} more first.` : ""}>
+                <button onClick={() => handOver(s.k)} disabled={!s.ready}
                   className="px-4 py-2 rounded text-sm border disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none">Hand it over</button>
               </span>
             )}
           </div>
+          {live !== s.k && (s.staysWithYou || !s.ready) && (
+            <p className="mt-2 text-xs text-stone-600">
+              {s.staysWithYou ? "Discounts are always your call: your agent drafts, you decide." : `Review ${s.left} more first.`}
+            </p>
+          )}
+          {confirmFor === s.k && (
+            <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-2">
+              <p className="text-sm flex-1">This replaces "{TOPICS[live]}". Continue?</p>
+              <button onClick={() => { onHandOver(s.k); setConfirmFor(null); }} className="px-3 py-1 rounded bg-stone-900 text-white text-sm">Continue</button>
+              <button onClick={() => setConfirmFor(null)} className="px-3 py-1 rounded border text-sm bg-white">Cancel</button>
+            </div>
+          )}
           {live === s.k && (
             <p className="mt-2 text-sm text-emerald-900">
               <strong>Congrats {ownerFirstName}!</strong> Your trust made your agent autonomous on "{TOPICS[s.k]}". You still see every reply, and you can change or take it back anytime. Everything else waits for you.
@@ -777,6 +853,19 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, help, onNext, onSkip }) {
   const [pasting, setPasting] = useState(false);
   const [draftText, setDraftText] = useState(ownFaqText);
   const [saved, setSaved] = useState(null);
+  const [fileNote, setFileNote] = useState("");
+  const fileInput = useRef(null);
+  async function uploadFile(file) {
+    if (!file) return;
+    if (!/\.(csv|txt)$/i.test(file.name)) { setFileNote("Please choose a .csv or .txt file."); return; }
+    if (file.size > FAQ_FILE_MAX) { setFileNote("This file is too big (200 KB max)."); return; }
+    const { items, skipped } = readFaqText(await file.text(), file.name);
+    if (!items.length) { setFileNote("No question and answer found in this file."); return; }
+    const text = faqToText(items);
+    setDraftText(text); setPasting(true);
+    setSaved(onSaveFaq(text));
+    setFileNote(`From ${file.name}${skipped ? ` · ${skipped} line${skipped > 1 ? "s" : ""} skipped` : ""}`);
+  }
   return (
     <div className="mb-4 p-4 rounded-lg border border-sky-200 bg-sky-50">
       <div className="flex items-center gap-3 mb-3">
@@ -810,6 +899,10 @@ function Guide({ guide, faq, ownFaqText, onSaveFaq, help, onNext, onSkip }) {
           ) : (
             <button onClick={() => setPasting(true)} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Paste your own</button>
           )}
+          <button onClick={() => fileInput.current && fileInput.current.click()} className="mb-3 mr-2 px-3 py-1.5 rounded border bg-white text-sm">Upload a file</button>
+          <input ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden"
+            onChange={(e) => { uploadFile(e.target.files[0]); e.target.value = ""; }} />
+          {fileNote && <p className="-mt-2 mb-3 text-xs text-stone-600">{fileNote}. One Q&A per line, or a .csv with question and answer columns. 20 max.</p>}
           <button onClick={onNext} className="px-3 py-1.5 rounded bg-sky-700 text-white text-sm">Next: make it sound like you</button>
         </div>
       )}
