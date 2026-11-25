@@ -1,7 +1,7 @@
 # Draft Mode
 
 ## What it is
-Draft Mode is a prototype built for the Gorgias PLG case. A small store owner gets an AI agent that drafts replies to real-looking tickets. The owner **reviews** each draft and corrects it, **practices** with a dry run on all tickets, then **hands over** the topics the agent is ready for.
+Draft Mode is a prototype built for a Conversational AI Platform for eCommerce. A small store owner gets an AI agent that drafts replies to real-looking tickets. The owner **reviews** each draft and corrects it, **practices** with a dry run on all tickets, then **hands over** the topics the agent is ready for.
 
 ## Live demo
 https://draft-mode-fnegre.netlify.app (access code on request)
