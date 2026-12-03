@@ -16,6 +16,7 @@ https://draft-mode-fnegre.netlify.app (access code on request)
 Guardrails (server side): emails and phone numbers masked before leaving the server, customer text treated as data only, injection attempts and money promises (refunds, discounts) sent to the owner, no technical jargon on screen, every reply signed by the owner.
 
 ## Stack
+- Languages: JavaScript (React, Netlify Functions), Claude API
 - Front end: a single `index.html` (React 18, Tailwind and Babel from CDNs, no build step)
 - Back end: Netlify Functions (Node), Claude API (default model `claude-haiku-5-5`, set with `MODEL`)
 - Optional: Airtable to log events and keep rules
