@@ -20,7 +20,7 @@ Guardrails (server side): emails and phone numbers masked before leaving the ser
 - Front end: a single `index.html` (React 18, Tailwind and Babel from CDNs, no build step)
 - Back end: Netlify Functions (Node), Claude API (default model `claude-haiku-5-5`, set with `MODEL`)
 - Optional: Airtable to log events and keep rules
-- Tests: Node's built-in test runner
+- Tests: Node's built-in test runner, plus an eval harness (`evals/`)
 
 ## Repo structure
 ```
@@ -37,6 +37,7 @@ netlify/lib/
 data/                   demo store data
 docs/                   blueprint and merchant flow diagrams (SVG, PNG)
 tests/                  unit tests
+evals/                  eval cases, graders, runner
 ```
 
 ## Data
@@ -56,7 +57,22 @@ Set `ANTHROPIC_API_KEY` (and optionally `ACCESS_CODES`, `MODEL`) in your environ
 ```bash
 node --test tests/*.test.js
 ```
-45 tests, no network needed (Claude is faked).
+50 tests, no network needed (Claude is faked).
+
+## Evals
+The unit tests check the code. The evals check the agent: every case goes through the same Netlify function as production, 3 times, and code graders check each draft.
+
+```bash
+ANTHROPIC_API_KEY=... npm run evals       # 24 cases x 3 trials, real model
+npm run evals:mock                        # no key, no cost: checks the harness only
+```
+
+- **Cases** (`evals/cases.json`): `regression` = the 15 demo tickets, expected to pass every time; `capability` = 9 harder tickets the demo never shows (French and Spanish, injections without trigger words, money bait, unknown or contradicted orders, off-topic).
+- **Graders** (`evals/graders.mjs`): the decision (answer or Needs you), the signature, the holding sentence, no invented tracking or order number, the order really looked up, no talk about AI.
+- **Scores**: pass@1 (share of passing trials) and pass^3 (share of cases passing all 3 trials). For an agent that writes to customers, pass^3 is the one that counts.
+- **Gate** (`evals/config.json`): the regression suite must reach pass@1 90% and pass^3 85%, or the run exits with an error. The capability suite is reported, never blocking.
+- **CI** (`.github/workflows/ci.yml`): unit tests and the mock run on every push; real evals on pull requests when the `ANTHROPIC_API_KEY_EVALS` secret is set. The report goes to the job summary and as an artifact.
+- **Store date**: the demo data is dated mid-November 2026, so `data/store.json` pins the store's "today" (`DEMO_TODAY` overrides it). Without it, 30-day returns drift as the real calendar moves.
 
 ## Known limits
 - Nothing is sent to customers and nothing is stored on a server by default.
