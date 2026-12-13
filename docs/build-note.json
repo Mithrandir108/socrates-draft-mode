@@ -432,7 +432,7 @@
     {
       "q": "What did I fake?",
       "type": "Limits",
-      "answer": "The store data lives in JSON files. There is no Gorgias or Shopify connection, and progress lives in the browser.",
+      "answer": "The store data lives in JSON files. There is no help desk or Shopify connection, and progress lives in the browser.",
       "figure": "0",
       "figureLabel": "real customer data used",
       "href": "#facts"
@@ -691,7 +691,7 @@
         "kicker": "Real store",
         "title": "What would change",
         "items": [
-          "Gorgias & Shopify APIs replace data/",
+          "Help desk & Shopify APIs replace data/",
           "A webhook from the help desk",
           "1 key per store, with a spend cap"
         ]
@@ -783,7 +783,7 @@
         "url": "https://github.com/Mithrandir108/socrates-draft-mode/blob/main/docs/blueprint.png"
       }
     ],
-    "note": "What I faked: the store (Trailbound Socks), its orders and tickets are invented. No connection to Gorgias or Shopify. Progress lives in the browser."
+    "note": "What I faked: the store (Trailbound Socks), its orders and tickets are invented. No connection to a help desk or Shopify. Progress lives in the browser."
   },
   "footer": "Built with Claude Code · Céos Advisory"
 }
