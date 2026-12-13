@@ -1,0 +1,8 @@
+{
+  "trials": 3,
+  "concurrency": 3,
+  "gate": {
+    "regressionPassAt1": 0.9,
+    "regressionPassAllTrials": 0.85
+  }
+}

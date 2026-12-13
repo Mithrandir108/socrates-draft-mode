@@ -319,11 +319,11 @@ test("discount lock: every Discount codes ticket is Needs you, whatever the form
 });
 
 test("today: the date goes with every ticket, in both ways of drafting", async () => {
-  const { today } = require("../netlify/functions/draft");
+  const { today, storeNow } = require("../netlify/functions/draft");
   assert.strictEqual(today(new Date("2026-11-15T15:00:00Z")), "Sunday, November 15, 2026");
   const sent = fakeClaude([[use("submit_draft", FORM)]]);
   await draft("t9");
-  assert.match(sent[0].messages[0].content, new RegExp(`Today is ${today()}\\.`));
+  assert.match(sent[0].messages[0].content, new RegExp(`Today is ${today(storeNow())}\\.`));
   const sent2 = fakeClaude([[use("submit_draft", FORM)]]);
   await drafts({ mode: "draft", light: true, ticket: { id: "t9" } });
   assert.match(sent2[0].messages[0].content, /Today is /);

@@ -1,0 +1,10 @@
+{
+  "name": "socrates-draft-mode",
+  "private": true,
+  "description": "No dependencies. Scripts only: unit tests and the eval harness.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "evals": "node evals/run.mjs",
+    "evals:mock": "node evals/run.mjs --mock --trials 1"
+  }
+}

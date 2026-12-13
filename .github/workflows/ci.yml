@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Unit tests & harness check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      # No key, no cost: proves the harness runs end to end. The score means nothing.
+      - run: npm run evals:mock
+
+  evals:
+    name: Evals (real model)
+    # Pull requests only, and only when the repo has the secret. Regression suite blocks; capability is reported.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: tests
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_EVALS }}
+      MODEL: ${{ vars.MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Skip without a key
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "No ANTHROPIC_API_KEY_EVALS secret, evals skipped." >> "$GITHUB_STEP_SUMMARY"
+      - name: Run evals
+        if: env.ANTHROPIC_API_KEY != ''
+        run: npm run evals
+      - name: Keep the report
+        if: always() && env.ANTHROPIC_API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: evals/reports/
