@@ -6,7 +6,11 @@
     "date": "Dec 13, 2026",
     "author": "Florian Nègre",
     "lang": "en",
-    "file": "draft-mode.build-note.html"
+    "file": "draft-mode.build-note.html",
+    "status": {
+      "label": "Showcase mode",
+      "text": "API keys are switched off to keep running cost at $0 and no secret exposed. Code, tests and design are live. Drafts fall back to labeled samples."
+    }
   },
   "hero": {
     "eyebrow": "Build note",
@@ -56,8 +60,8 @@
     {
       "tab": "Architecture",
       "kicker": "Live · signal flow",
-      "title": "The whole agent, in one readable frame.",
-      "caption": "One agent, four lookups, one forced answer form. Everything about money and saying no is decided by code. Hover a box to follow its edges.",
+      "title": "The whole agent, in 1 readable frame.",
+      "caption": "1 agent, 4 lookups, 1 forced answer form. Code decides everything about money and refusals. Hover a box to follow its edges.",
       "phases": [
         "Intake",
         "Draft + check",
@@ -117,7 +121,7 @@
           "kind": "policy",
           "title": "PII mask",
           "sub": "emails, phones hidden",
-          "detail": "Emails and phone numbers are masked before the customer's text leaves the server. The text is wrapped as data, never as instructions."
+          "detail": "Emails and phone numbers are masked before the customer's text leaves the server. The model reads that text as data only."
         },
         {
           "id": "loop",
@@ -153,7 +157,7 @@
           "kind": "context",
           "title": "Owner rules",
           "sub": "learned from edits",
-          "detail": "Up to 20 one-line rules written from the owner's edits. The reply lists the rules it followed, word for word."
+          "detail": "Up to 20 short rules written from the owner's edits. The reply lists the rules it followed, word for word."
         },
         {
           "id": "claude",
@@ -298,7 +302,7 @@
           "kind": "agent",
           "title": "Answer form",
           "sub": "submit_draft",
-          "detail": "The forced form. An empty or cut form raises empty_form instead of a blank reply."
+          "detail": "The forced form. An empty or cut form raises empty_form, and the page retries in light mode."
         },
         {
           "id": "light",
@@ -374,15 +378,15 @@
     "eyebrow": "The note in questions",
     "title": "Ask the build",
     "accent": "anything.",
-    "lede": "Eight questions a reviewer asks first. Each answer is short and points to the figure behind it."
+    "lede": "8 questions a reviewer asks first. Each answer is short and points to the figure behind it."
   },
   "questions": [
     {
       "q": "What is it made of?",
       "type": "Architecture",
-      "answer": "One Claude agent in a Netlify Function, 4 read-only lookups, a forced answer form, and guardrails written in code. The front end is one HTML file.",
+      "answer": "1 Claude agent in a Netlify Function, 4 read-only lookups, a forced answer form, and guardrails written in code. The front end is 1 HTML file.",
       "figure": "1 agent",
-      "figureLabel": "no multi-agent layer: one loop does the job",
+      "figureLabel": "1 loop handles the whole ticket",
       "href": "#tour"
     },
     {
@@ -396,7 +400,7 @@
     {
       "q": "What happens when it fails?",
       "type": "Fallback",
-      "answer": "A failed loop retries in light mode with one call. An API outage falls back to a labeled sample draft. Every failure returns a typed reason.",
+      "answer": "A failed loop retries in light mode with 1 call. An API outage falls back to a labeled sample draft. Every failure returns a typed reason.",
       "figure": "2",
       "figureLabel": "recovery paths before a sample draft",
       "href": "#tour"
@@ -420,7 +424,7 @@
     {
       "q": "What does a draft cost?",
       "type": "Cost & latency",
-      "answer": "Haiku by default, 3 model calls at most, 8.5 seconds at most. Cost per ticket will come from the harness report, not from a guess.",
+      "answer": "Haiku by default, 3 model calls and 8.5 seconds at most. The harness report gives the cost per ticket once evals run.",
       "figure": "≤ 3",
       "figureLabel": "model calls per ticket",
       "href": "#deploy"
@@ -455,8 +459,8 @@
       },
       {
         "kicker": "Agent",
-        "name": "One loop, four lookups",
-        "text": "Parallel lookups in one turn, a time budget per turn, the answer forced through submit_draft."
+        "name": "1 loop, 4 lookups",
+        "text": "Parallel lookups in 1 turn, a time budget per turn, the answer forced through submit_draft."
       },
       {
         "kicker": "Guardrails",
@@ -466,7 +470,7 @@
       {
         "kicker": "Learning",
         "name": "Rules from edits",
-        "text": "Each owner edit becomes one plain rule, labeled voice, limit or fact. The reply cites the rules it followed."
+        "text": "Each owner edit becomes 1 plain rule, labeled voice, limit or fact. The reply cites the rules it followed."
       },
       {
         "kicker": "Adoption",
@@ -483,12 +487,12 @@
     "choices": [
       {
         "kicker": "Choice",
-        "name": "One agent, not three",
-        "text": "The task is one ticket at a time with 4 lookups. A multi-agent setup would add tokens and failure points for no measured gain."
+        "name": "1 agent for the whole ticket",
+        "text": "The task is 1 ticket at a time with 4 lookups. A multi-agent setup would add tokens and failure points with no measured gain."
       },
       {
         "kicker": "Choice",
-        "name": "A form, not free text",
+        "name": "A forced answer form",
         "text": "submit_draft is forced on the last turn. A tolerant JSON reader is only the backup."
       },
       {
@@ -507,7 +511,7 @@
     "eyebrow": "Verified delivery",
     "title": "Checked before",
     "accent": "it reaches anyone.",
-    "lede": "Four gates between a change and the live demo. The receipt below is from the last run on the evals-harness branch.",
+    "lede": "4 gates between a change and the live demo. The receipt below is from the last run on the evals-harness branch.",
     "steps": [
       {
         "name": "npm test",
@@ -589,8 +593,8 @@
   },
   "run": {
     "eyebrow": "Run it",
-    "title": "Three steps.",
-    "accent": "Under three minutes.",
+    "title": "3 steps.",
+    "accent": "Under 3 minutes.",
     "lede": "Open the live demo with an access code, or run it locally with your own key. Without a key it falls back to sample drafts.",
     "tabs": [
       {
@@ -601,7 +605,7 @@
           "",
           "# Then",
           "> Start with scenario 1: draft the inbox",
-          "> Edit one reply and watch it become a rule"
+          "> Edit 1 reply and watch it become a rule"
         ]
       },
       {
@@ -628,11 +632,11 @@
     "steps": [
       {
         "title": "Draft the inbox",
-        "text": "15 real-looking tickets. The first five drafts are ready while the rest load."
+        "text": "15 real-looking tickets. The first 5 drafts are ready while the rest load."
       },
       {
         "title": "Review & correct",
-        "text": "Approve or edit. Each edit becomes one plain rule the agent follows from then on."
+        "text": "Approve or edit. Each edit becomes 1 plain rule the agent follows from then on."
       },
       {
         "title": "Practice, then hand over",
@@ -643,14 +647,14 @@
   "deploy": {
     "eyebrow": "Deployment pattern",
     "title": "What runs where,",
-    "accent": "and what it touches.",
-    "lede": "The public one-page view of the deployment: data flow, security, cost, and what changes for a real store.",
+    "accent": "& what it touches.",
+    "lede": "The public 1-page view of the deployment: data flow, security, cost, and what changes for a real store.",
     "cards": [
       {
         "kicker": "Data flow",
         "title": "In, stored, out",
         "items": [
-          "In: one ticket, masked",
+          "In: 1 ticket, masked",
           "Stored: nothing on the server by default",
           "Out: a draft in the owner's queue"
         ]
@@ -659,7 +663,7 @@
         "kicker": "Security",
         "title": "Key stays server side",
         "items": [
-          "Key in Netlify env, never in the page",
+          "Key in Netlify env, server side only",
           "Access code per visitor",
           "Customer text treated as data"
         ]
@@ -689,12 +693,12 @@
         "items": [
           "Gorgias & Shopify APIs replace data/",
           "A webhook from the help desk",
-          "One key per store, with a cap"
+          "1 key per store, with a spend cap"
         ]
       },
       {
         "kicker": "Rollback",
-        "title": "Three steps back",
+        "title": "3 steps back",
         "items": [
           "Revert the merge on main",
           "Netlify redeploys the last good build",
@@ -705,8 +709,8 @@
   },
   "value": {
     "eyebrow": "Domain & business value",
-    "title": "Measured in tickets,",
-    "accent": "not in hours of AI.",
+    "title": "Measured in owner minutes",
+    "accent": "per ticket.",
     "lede": "Each lever has a measure the owner can count. The defaults are editable on the page and labeled as guesses.",
     "rows": [
       {
@@ -734,7 +738,7 @@
   "facts": {
     "eyebrow": "Build facts",
     "title": "A build you can inspect",
-    "accent": "and question.",
+    "accent": "& question.",
     "items": [
       {
         "q": "Is this an agent or a workflow?",
@@ -742,7 +746,7 @@
       },
       {
         "q": "Why not several agents?",
-        "a": "One ticket, four read-only lookups, one answer. More agents would add tokens and failure points without a measured gain. The harness is where that claim gets tested."
+        "a": "1 ticket, 4 read-only lookups, 1 answer. More agents would add tokens and failure points with no measured gain. The harness is where that claim gets tested."
       },
       {
         "q": "How do you stop prompt injection?",
@@ -750,7 +754,7 @@
       },
       {
         "q": "What if Claude is down?",
-        "a": "Light mode retries with one call. If the API is still down, a sample draft labeled as such keeps the demo usable."
+        "a": "Light mode retries with 1 call. If the API is still down, a sample draft labeled as such keeps the demo usable."
       },
       {
         "q": "How would you run a pilot?",
