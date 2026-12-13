@@ -6,6 +6,12 @@ Socrates Draft Mode is a prototype built for a Conversational AI Platform for eC
 ## Live demo
 https://draft-mode-fnegre.netlify.app (access code on request)
 
+## Build note
+How it was built, checked and deployed, on one interactive page (light and dark):
+https://draft-mode-fnegre.netlify.app/docs/build-note.html
+
+Source: `docs/build-note.json`, rendered with the build-note skill.
+
 ## How it works
 1. **My tickets**: the owner sees the store's inbox and says how many hours a week support takes.
 2. **Your agent drafts**: a single Claude agent handles each ticket. It uses 4 lookup tools (`lookup_order`, `lookup_policy`, `check_stock`, `search_knowledge`) and gives its answer through a `submit_draft` form. `send_reply` only puts the reply in the owner's queue.
@@ -35,7 +41,7 @@ netlify/lib/
   access.js             access code check
   faq.js                FAQ cleaning and injection check
 data/                   demo store data
-docs/                   blueprint and merchant flow diagrams (SVG, PNG)
+docs/                   blueprint, merchant flow diagrams, build note (HTML + JSON)
 tests/                  unit tests
 evals/                  eval cases, graders, runner
 ```
@@ -76,5 +82,6 @@ npm run evals:mock                        # no key, no cost: checks the harness 
 
 ## Known limits
 - Nothing is sent to customers and nothing is stored on a server by default.
-- No connection to Gorgias or Shopify: orders, stock and policies come from `data/`.
+- No connection to a help desk or Shopify: orders, stock and policies come from `data/`.
+- Platform model: the help desk resources, pricing reference and vocabulary come from Gorgias's public web content.
 - Progress, drafts and rules live in the browser (localStorage). Clearing it starts over.
