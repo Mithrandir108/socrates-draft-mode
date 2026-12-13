@@ -1,0 +1,785 @@
+{
+  "meta": {
+    "agent": "Draft Mode",
+    "client": "Socrates · eCommerce support",
+    "version": "v1",
+    "date": "Dec 13, 2026",
+    "author": "Florian Nègre",
+    "lang": "en",
+    "file": "draft-mode.build-note.html"
+  },
+  "hero": {
+    "eyebrow": "Build note",
+    "title": "An agent drafts every reply.",
+    "accent": "The owner decides.",
+    "lede": "Draft Mode gives a small store owner an AI agent that drafts support replies from the store's own data, learns from each correction, and hands over only the topics it has proven it can handle.",
+    "command": "npx netlify-cli dev",
+    "primary": {
+      "label": "Open the live demo",
+      "url": "https://draft-mode-fnegre.netlify.app"
+    },
+    "secondary": {
+      "label": "Read the code",
+      "url": "https://github.com/Mithrandir108/socrates-draft-mode"
+    },
+    "chips": [
+      "Claude API · Haiku 5.5",
+      "Netlify Functions",
+      "React, no build step",
+      "Node test runner",
+      "Eval harness"
+    ]
+  },
+  "stats": [
+    {
+      "value": "1",
+      "label": "agent, 4 lookup tools"
+    },
+    {
+      "value": "3",
+      "label": "model calls max per ticket"
+    },
+    {
+      "value": "8.5 s",
+      "label": "time budget per draft"
+    },
+    {
+      "value": "50/50",
+      "label": "unit tests passing"
+    },
+    {
+      "value": "24",
+      "label": "eval cases × 3 trials"
+    }
+  ],
+  "diagrams": [
+    {
+      "tab": "Architecture",
+      "kicker": "Live · signal flow",
+      "title": "The whole agent, in one readable frame.",
+      "caption": "One agent, four lookups, one forced answer form. Everything about money and saying no is decided by code. Hover a box to follow its edges.",
+      "phases": [
+        "Intake",
+        "Draft + check",
+        "Review"
+      ],
+      "lanes": [
+        {
+          "id": "ui",
+          "label": "01 / Owner interface"
+        },
+        {
+          "id": "pol",
+          "label": "EX / Guardrails in code",
+          "style": "policy"
+        },
+        {
+          "id": "rt",
+          "label": "02 / Agent runtime · Netlify Function"
+        },
+        {
+          "id": "tools",
+          "label": "03 / Tools & store data"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "owner",
+          "lane": "ui",
+          "col": 0,
+          "kind": "user",
+          "title": "Owner",
+          "sub": "reviews every draft",
+          "detail": "The store owner approves or edits each draft. Nothing reaches a customer without this step."
+        },
+        {
+          "id": "page",
+          "lane": "ui",
+          "col": 1,
+          "kind": "user",
+          "title": "Review page",
+          "sub": "React, no build",
+          "detail": "A single index.html: inbox, review, practice run, hand over. Edits become plain rules."
+        },
+        {
+          "id": "queue",
+          "lane": "ui",
+          "col": 5,
+          "kind": "user",
+          "title": "Approval queue",
+          "sub": "nothing is sent",
+          "detail": "send_reply only puts the reply in the owner's queue. The tool cannot reach a customer."
+        },
+        {
+          "id": "mask",
+          "lane": "pol",
+          "col": 1,
+          "kind": "policy",
+          "title": "PII mask",
+          "sub": "emails, phones hidden",
+          "detail": "Emails and phone numbers are masked before the customer's text leaves the server. The text is wrapped as data, never as instructions."
+        },
+        {
+          "id": "loop",
+          "lane": "rt",
+          "col": 2,
+          "kind": "agent",
+          "title": "Draft loop",
+          "sub": "3 turns · 8.5 s",
+          "detail": "Plan, call lookups, answer. The loop checks the time left before each turn and stays under Netlify's 10 s limit."
+        },
+        {
+          "id": "form",
+          "lane": "rt",
+          "col": 4,
+          "kind": "agent",
+          "title": "submit_draft",
+          "sub": "forced on last turn",
+          "detail": "The answer comes back through a tool form: reply, confidence, needs_owner, why, rules and FAQ used. No free text."
+        },
+        {
+          "id": "net",
+          "lane": "pol",
+          "col": 5,
+          "kind": "policy",
+          "title": "Safety net",
+          "sub": "injection · money",
+          "detail": "Whatever the model said: an injection attempt, a money promise or a discount request sends the ticket to the owner."
+        },
+        {
+          "id": "rules",
+          "lane": "tools",
+          "col": 0,
+          "kind": "context",
+          "title": "Owner rules",
+          "sub": "learned from edits",
+          "detail": "Up to 20 one-line rules written from the owner's edits. The reply lists the rules it followed, word for word."
+        },
+        {
+          "id": "claude",
+          "lane": "tools",
+          "col": 3,
+          "kind": "external",
+          "title": "Claude API",
+          "sub": "Haiku 5.5 default",
+          "detail": "Called from the server only. Model set by the MODEL variable. Typed errors: busy, timeout, rejected, parse."
+        },
+        {
+          "id": "tools",
+          "lane": "tools",
+          "col": 2,
+          "kind": "tool",
+          "title": "4 lookups",
+          "sub": "order · policy · stock",
+          "detail": "lookup_order, lookup_policy, check_stock, search_knowledge. All read the store's data, none can write."
+        }
+      ],
+      "edges": [
+        {
+          "from": "owner",
+          "to": "page",
+          "label": "ticket",
+          "tone": "plain"
+        },
+        {
+          "from": "page",
+          "to": "mask",
+          "label": "POST /draft",
+          "tone": "main"
+        },
+        {
+          "from": "mask",
+          "to": "loop",
+          "label": "data only",
+          "tone": "main",
+          "offset": -12
+        },
+        {
+          "from": "rules",
+          "to": "loop",
+          "label": "rules",
+          "tone": "trace",
+          "dashed": true,
+          "offset": 14
+        },
+        {
+          "from": "loop",
+          "to": "tools",
+          "label": "lookups",
+          "tone": "main"
+        },
+        {
+          "from": "loop",
+          "to": "claude",
+          "label": "model call",
+          "tone": "plain",
+          "dashed": true,
+          "route": "hv",
+          "offset": 16
+        },
+        {
+          "from": "loop",
+          "to": "form",
+          "label": "answer",
+          "tone": "main",
+          "offset": -8
+        },
+        {
+          "from": "form",
+          "to": "net",
+          "label": "check",
+          "tone": "policy"
+        },
+        {
+          "from": "net",
+          "to": "queue",
+          "label": "draft + why",
+          "tone": "main"
+        }
+      ]
+    },
+    {
+      "tab": "Fallback path",
+      "kicker": "Live · recovery",
+      "title": "The demo never breaks.",
+      "caption": "When the full loop fails, the code does the lookups itself and asks Claude once. When the API is down, a sample draft keeps the demo running, and says so.",
+      "phases": [
+        "Ask",
+        "Recover",
+        "Show"
+      ],
+      "lanes": [
+        {
+          "id": "page",
+          "label": "01 / Page"
+        },
+        {
+          "id": "full",
+          "label": "02 / Full mode"
+        },
+        {
+          "id": "rec",
+          "label": "EX / Recovery",
+          "style": "policy"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "ticket",
+          "lane": "page",
+          "col": 0,
+          "kind": "user",
+          "title": "Ticket",
+          "sub": "owner opens it",
+          "detail": "The page asks for a draft, in batches, so the first tickets are ready while the rest load."
+        },
+        {
+          "id": "shown",
+          "lane": "page",
+          "col": 4,
+          "kind": "user",
+          "title": "Draft shown",
+          "sub": "with its source",
+          "detail": "Every draft says how it was made. A backup draft says why it came from backup."
+        },
+        {
+          "id": "loop",
+          "lane": "full",
+          "col": 1,
+          "kind": "agent",
+          "title": "Lookup loop",
+          "sub": "model picks tools",
+          "detail": "The normal path: the model chooses its lookups, up to 3 turns."
+        },
+        {
+          "id": "form",
+          "lane": "full",
+          "col": 2,
+          "kind": "agent",
+          "title": "Answer form",
+          "sub": "submit_draft",
+          "detail": "The forced form. An empty or cut form raises empty_form instead of a blank reply."
+        },
+        {
+          "id": "light",
+          "lane": "rec",
+          "col": 3,
+          "kind": "policy",
+          "title": "Light mode",
+          "sub": "code reads, 1 call",
+          "detail": "The code looks up the order, policy, stock and FAQ for this ticket, then asks Claude once for the form only."
+        },
+        {
+          "id": "sample",
+          "lane": "rec",
+          "col": 4,
+          "kind": "policy",
+          "title": "Sample draft",
+          "sub": "API down or no key",
+          "detail": "The draft from tickets.json, labeled as a sample. The practice run gives no score in this mode."
+        }
+      ],
+      "edges": [
+        {
+          "from": "ticket",
+          "to": "loop",
+          "label": "draft",
+          "tone": "main"
+        },
+        {
+          "from": "loop",
+          "to": "form",
+          "label": "answer",
+          "tone": "main"
+        },
+        {
+          "from": "form",
+          "to": "shown",
+          "label": "ok",
+          "tone": "main",
+          "offset": -10
+        },
+        {
+          "from": "loop",
+          "to": "light",
+          "label": "parse · timeout",
+          "tone": "policy",
+          "dashed": true
+        },
+        {
+          "from": "light",
+          "to": "shown",
+          "label": "ok",
+          "tone": "main",
+          "offset": 10
+        },
+        {
+          "from": "light",
+          "to": "sample",
+          "label": "API down",
+          "tone": "policy",
+          "dashed": true
+        },
+        {
+          "from": "sample",
+          "to": "shown",
+          "label": "labeled",
+          "tone": "plain",
+          "dashed": true
+        }
+      ]
+    }
+  ],
+  "map": {
+    "eyebrow": "The note in questions",
+    "title": "Ask the build",
+    "accent": "anything.",
+    "lede": "Eight questions a reviewer asks first. Each answer is short and points to the figure behind it."
+  },
+  "questions": [
+    {
+      "q": "What is it made of?",
+      "type": "Architecture",
+      "answer": "One Claude agent in a Netlify Function, 4 read-only lookups, a forced answer form, and guardrails written in code. The front end is one HTML file.",
+      "figure": "1 agent",
+      "figureLabel": "no multi-agent layer: one loop does the job",
+      "href": "#tour"
+    },
+    {
+      "q": "Who decides what?",
+      "type": "Human in the loop",
+      "answer": "The model writes. The code decides money, discounts and injections. The owner approves every reply before anything is sent.",
+      "figure": "4",
+      "figureLabel": "cases that always go to the owner",
+      "href": "#tour"
+    },
+    {
+      "q": "What happens when it fails?",
+      "type": "Fallback",
+      "answer": "A failed loop retries in light mode with one call. An API outage falls back to a labeled sample draft. Every failure returns a typed reason.",
+      "figure": "2",
+      "figureLabel": "recovery paths before a sample draft",
+      "href": "#tour"
+    },
+    {
+      "q": "How was it built?",
+      "type": "Milestones",
+      "answer": "In milestones, each tested on a live Deploy Preview before merge. Claude Code builds on a branch, Florian checks against a list, then merges.",
+      "figure": "PR",
+      "figureLabel": "every change through a pull request",
+      "href": "#build"
+    },
+    {
+      "q": "How do we know it works?",
+      "type": "Evals",
+      "answer": "50 unit tests with a fake Claude run in under a second. An eval harness replays 24 tickets 3 times against the real model. The first real run is pending a key.",
+      "figure": "50/50",
+      "figureLabel": "unit tests passing",
+      "href": "#checks"
+    },
+    {
+      "q": "What does a draft cost?",
+      "type": "Cost & latency",
+      "answer": "Haiku by default, 3 model calls at most, 8.5 seconds at most. Cost per ticket will come from the harness report, not from a guess.",
+      "figure": "≤ 3",
+      "figureLabel": "model calls per ticket",
+      "href": "#deploy"
+    },
+    {
+      "q": "What did I fake?",
+      "type": "Limits",
+      "answer": "The store data lives in JSON files. There is no Gorgias or Shopify connection, and progress lives in the browser.",
+      "figure": "0",
+      "figureLabel": "real customer data used",
+      "href": "#facts"
+    },
+    {
+      "q": "What is it worth?",
+      "type": "Value",
+      "answer": "Each topic handed over saves the owner's minutes per ticket. The page computes it from the owner's own hourly value and ticket volume.",
+      "figure": "5 min",
+      "figureLabel": "per ticket, our own guess, editable",
+      "href": "#value"
+    }
+  ],
+  "build": {
+    "eyebrow": "How it was built",
+    "title": "Built in tested steps.",
+    "accent": "Merged only when green.",
+    "lede": "Claude Chat plans and reviews. Claude Code builds on a branch and opens a pull request. Each step is tested on its Deploy Preview before it reaches main.",
+    "milestones": [
+      {
+        "kicker": "Harness",
+        "name": "Server-side Claude calls",
+        "text": "Netlify Functions hold the key. Access codes per visitor. Typed errors the page can explain."
+      },
+      {
+        "kicker": "Agent",
+        "name": "One loop, four lookups",
+        "text": "Parallel lookups in one turn, a time budget per turn, the answer forced through submit_draft."
+      },
+      {
+        "kicker": "Guardrails",
+        "name": "The code decides money",
+        "text": "PII masked, customer text as data, injection and money promises routed to the owner whatever the model said."
+      },
+      {
+        "kicker": "Learning",
+        "name": "Rules from edits",
+        "text": "Each owner edit becomes one plain rule, labeled voice, limit or fact. The reply cites the rules it followed."
+      },
+      {
+        "kicker": "Adoption",
+        "name": "Practice run & hand over",
+        "text": "All tickets run again with the rules. Topics that pass are marked Ready and can be handed over."
+      },
+      {
+        "kicker": "Evals",
+        "name": "Harness & CI",
+        "text": "24 cases, 3 trials each, code graders, a regression gate. Unit tests and a mock run on every push."
+      }
+    ],
+    "loop": "Claude Code proposes a 3 to 5 line plan → I say OK → it codes on a branch and opens a pull request → I test the Deploy Preview against a checklist → I merge only if it passes.",
+    "choices": [
+      {
+        "kicker": "Choice",
+        "name": "One agent, not three",
+        "text": "The task is one ticket at a time with 4 lookups. A multi-agent setup would add tokens and failure points for no measured gain."
+      },
+      {
+        "kicker": "Choice",
+        "name": "A form, not free text",
+        "text": "submit_draft is forced on the last turn. A tolerant JSON reader is only the backup."
+      },
+      {
+        "kicker": "Choice",
+        "name": "Temperature 0 where allowed",
+        "text": "Same ticket, same draft. Models that refuse a temperature are called without it, automatically."
+      },
+      {
+        "kicker": "Said no to",
+        "name": "Auto-send",
+        "text": "The agent never sends. Hand over is per topic, after the practice run proves it."
+      }
+    ]
+  },
+  "checks": {
+    "eyebrow": "Verified delivery",
+    "title": "Checked before",
+    "accent": "it reaches anyone.",
+    "lede": "Four gates between a change and the live demo. The receipt below is from the last run on the evals-harness branch.",
+    "steps": [
+      {
+        "name": "npm test",
+        "title": "The code does what it says",
+        "text": "50 unit tests with a fake Claude: tools, guardrails, signature, fallback, rules, access codes, graders.",
+        "status": "pass"
+      },
+      {
+        "name": "evals:mock",
+        "title": "The harness runs end to end",
+        "text": "No key, no cost. Proves the cases, graders and report work before spending a token.",
+        "status": "pass"
+      },
+      {
+        "name": "CI",
+        "title": "Green on the pull request",
+        "text": "GitHub Actions runs both on every push and pull request.",
+        "status": "pass"
+      },
+      {
+        "name": "npm run evals",
+        "title": "The agent passes, 3 times",
+        "text": "24 tickets × 3 trials against the real model. Gate: pass@1 90% and pass^3 85% on the regression suite.",
+        "status": "pending"
+      }
+    ],
+    "terminalTitle": "checks · evals-harness",
+    "terminal": [
+      "$ npm test",
+      "# tests 50",
+      "# pass 50",
+      "# fail 0",
+      "$ npm run evals:mock",
+      "Gate (regression) → PASSED (mock)",
+      "$ npm run evals",
+      "waiting for ANTHROPIC_API_KEY_EVALS"
+    ],
+    "receipt": {
+      "rows": [
+        {
+          "label": "unit tests",
+          "value": "50/50",
+          "chips": [
+            "access",
+            "draft",
+            "faqlink",
+            "rules",
+            "graders"
+          ]
+        },
+        {
+          "label": "evals",
+          "value": "pending",
+          "chips": [
+            {
+              "label": "regression 15",
+              "status": "pending"
+            },
+            {
+              "label": "capability 9",
+              "status": "pending"
+            }
+          ]
+        },
+        {
+          "label": "CI",
+          "value": "green",
+          "chips": [
+            "tests",
+            "mock run"
+          ]
+        },
+        {
+          "label": "commit",
+          "value": "181bdd4"
+        }
+      ]
+    }
+  },
+  "run": {
+    "eyebrow": "Run it",
+    "title": "Three steps.",
+    "accent": "Under three minutes.",
+    "lede": "Open the live demo with an access code, or run it locally with your own key. Without a key it falls back to sample drafts.",
+    "tabs": [
+      {
+        "label": "Live demo",
+        "lines": [
+          "# Access code on request",
+          "open https://draft-mode-fnegre.netlify.app",
+          "",
+          "# Then",
+          "> Start with scenario 1: draft the inbox",
+          "> Edit one reply and watch it become a rule"
+        ]
+      },
+      {
+        "label": "Local",
+        "lines": [
+          "# Node 18+, your own key",
+          "$ export ANTHROPIC_API_KEY=...",
+          "$ npx netlify-cli dev",
+          "",
+          "# Optional: MODEL, ACCESS_CODES"
+        ]
+      },
+      {
+        "label": "Evals",
+        "lines": [
+          "# Real model, 24 cases × 3 trials",
+          "$ npm run evals",
+          "",
+          "# No key, no cost: checks the harness",
+          "$ npm run evals:mock"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "title": "Draft the inbox",
+        "text": "15 real-looking tickets. The first five drafts are ready while the rest load."
+      },
+      {
+        "title": "Review & correct",
+        "text": "Approve or edit. Each edit becomes one plain rule the agent follows from then on."
+      },
+      {
+        "title": "Practice, then hand over",
+        "text": "Run every ticket again with the rules. Topics that pass are marked Ready."
+      }
+    ]
+  },
+  "deploy": {
+    "eyebrow": "Deployment pattern",
+    "title": "What runs where,",
+    "accent": "and what it touches.",
+    "lede": "The public one-page view of the deployment: data flow, security, cost, and what changes for a real store.",
+    "cards": [
+      {
+        "kicker": "Data flow",
+        "title": "In, stored, out",
+        "items": [
+          "In: one ticket, masked",
+          "Stored: nothing on the server by default",
+          "Out: a draft in the owner's queue"
+        ]
+      },
+      {
+        "kicker": "Security",
+        "title": "Key stays server side",
+        "items": [
+          "Key in Netlify env, never in the page",
+          "Access code per visitor",
+          "Customer text treated as data"
+        ]
+      },
+      {
+        "kicker": "Cost & latency",
+        "title": "Bounded by design",
+        "items": [
+          "Haiku by default",
+          "3 calls max per ticket",
+          "8.5 s budget, under the 10 s limit",
+          "Per-ticket cost: from the harness"
+        ]
+      },
+      {
+        "kicker": "Monitoring",
+        "title": "Every failure has a name",
+        "items": [
+          "Typed reasons in Netlify logs",
+          "Tokens and cost in Claude Console",
+          "Optional event log in Airtable"
+        ]
+      },
+      {
+        "kicker": "Real store",
+        "title": "What would change",
+        "items": [
+          "Gorgias & Shopify APIs replace data/",
+          "A webhook from the help desk",
+          "One key per store, with a cap"
+        ]
+      },
+      {
+        "kicker": "Rollback",
+        "title": "Three steps back",
+        "items": [
+          "Revert the merge on main",
+          "Netlify redeploys the last good build",
+          "Topics fall back to owner review"
+        ]
+      }
+    ]
+  },
+  "value": {
+    "eyebrow": "Domain & business value",
+    "title": "Measured in tickets,",
+    "accent": "not in hours of AI.",
+    "lede": "Each lever has a measure the owner can count. The defaults are editable on the page and labeled as guesses.",
+    "rows": [
+      {
+        "audience": "Owner · Ops",
+        "lever": "Minutes back on repetitive tickets",
+        "measure": "Topics handed over × tickets × minutes per ticket (5 min default, editable)"
+      },
+      {
+        "audience": "CX",
+        "lever": "Same answer, every time, from the store's data",
+        "measure": "Drafts approved without edit, by topic"
+      },
+      {
+        "audience": "Leadership",
+        "lever": "AI cost against the owner's time",
+        "measure": "Owner hour ($25 default) against $1.50 per automated answer beyond the plan"
+      },
+      {
+        "audience": "Product",
+        "lever": "Edits turn into a reusable playbook",
+        "measure": "Rules learned, and rules cited in later drafts"
+      }
+    ]
+  },
+  "facts": {
+    "eyebrow": "Build facts",
+    "title": "A build you can inspect",
+    "accent": "and question.",
+    "items": [
+      {
+        "q": "Is this an agent or a workflow?",
+        "a": "An agent: the model picks its lookups per ticket. The fixed parts (masking, money, discounts, signature) are a workflow in code around it."
+      },
+      {
+        "q": "Why not several agents?",
+        "a": "One ticket, four read-only lookups, one answer. More agents would add tokens and failure points without a measured gain. The harness is where that claim gets tested."
+      },
+      {
+        "q": "How do you stop prompt injection?",
+        "a": "Customer text is wrapped as data, PII is masked, and the code sends any injection attempt to the owner whatever the model replied. The capability suite tests injections without trigger words."
+      },
+      {
+        "q": "What if Claude is down?",
+        "a": "Light mode retries with one call. If the API is still down, a sample draft labeled as such keeps the demo usable."
+      },
+      {
+        "q": "How would you run a pilot?",
+        "a": "Baseline the owner's minutes per ticket for 2 weeks, run in review mode, hand over topics that pass the practice run, and decide at day 90 per topic."
+      },
+      {
+        "q": "What did you say no to?",
+        "a": "Auto-send, a multi-agent layer, and any refund or discount decided by the model."
+      }
+    ],
+    "links": [
+      {
+        "label": "Live demo",
+        "url": "https://draft-mode-fnegre.netlify.app"
+      },
+      {
+        "label": "Repository",
+        "url": "https://github.com/Mithrandir108/socrates-draft-mode"
+      },
+      {
+        "label": "Eval harness PR",
+        "url": "https://github.com/Mithrandir108/socrates-draft-mode/pull/8"
+      },
+      {
+        "label": "Blueprint",
+        "url": "https://github.com/Mithrandir108/socrates-draft-mode/blob/main/docs/blueprint.png"
+      }
+    ],
+    "note": "What I faked: the store (Trailbound Socks), its orders and tickets are invented. No connection to Gorgias or Shopify. Progress lives in the browser."
+  },
+  "footer": "Built with Claude Code · Céos Advisory"
+}
