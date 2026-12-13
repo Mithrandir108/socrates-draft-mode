@@ -66,5 +66,5 @@ node --test tests/*.test.js
 
 ## Known limits
 - Nothing is sent to customers and nothing is stored on a server by default.
-- No connection to Gorgias or Shopify: orders, stock and policies come from `data/`.
+- No connection to a help desk or Shopify: orders, stock and policies come from `data/`.
 - Progress, drafts and rules live in the browser (localStorage). Clearing it starts over.
