@@ -19,7 +19,7 @@
     "command": "npx netlify-cli dev",
     "primary": {
       "label": "Open the live demo",
-      "url": "https://draft-mode-fnegre.netlify.app"
+      "url": "https://claude.ai/artifact/HB5D5m2ADn8UFRMoZrkhVe"
     },
     "secondary": {
       "label": "Read the code",
@@ -594,17 +594,17 @@
     "eyebrow": "Run it",
     "title": "3 steps.",
     "accent": "Under 3 minutes.",
-    "lede": "Open the live demo with an access code, or run it locally with your own key. Without a key it falls back to sample drafts.",
+    "lede": "Play the 4 scenarios without a code, or run it locally with your own key. Without a key it falls back to sample drafts.",
     "tabs": [
       {
         "label": "Live demo",
         "lines": [
-          "# Access code on request",
-          "open https://draft-mode-fnegre.netlify.app",
+          "# No access code needed",
+          "open https://claude.ai/artifact/HB5D5m2ADn8UFRMoZrkhVe",
           "",
           "# Then",
-          "> Start with scenario 1: draft the inbox",
-          "> Edit 1 reply and watch it become a rule"
+          "> Start with scenario 1: a late order",
+          "> Save Sophia’s version and watch it become a rule"
         ]
       },
       {
@@ -767,7 +767,7 @@
     "links": [
       {
         "label": "Live demo",
-        "url": "https://draft-mode-fnegre.netlify.app"
+        "url": "https://claude.ai/artifact/HB5D5m2ADn8UFRMoZrkhVe"
       },
       {
         "label": "Repository",
