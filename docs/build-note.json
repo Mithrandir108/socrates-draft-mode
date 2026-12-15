@@ -102,7 +102,7 @@
           "kind": "user",
           "title": "Review page",
           "sub": "React, no build",
-          "detail": "A single index.html: inbox, review, practice run, hand over. Edits become plain rules."
+          "detail": "A single app.html: inbox, review, practice run, hand over. Edits become plain rules."
         },
         {
           "id": "queue",
