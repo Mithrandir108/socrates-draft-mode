@@ -1,0 +1,43 @@
+[
+  {
+    "id": "rule", "label": "Late order, new rule", "ticket": "t5", "tone": "wait",
+    "meta": "Check this", "text": "The facts are right. Sophia would add a gesture.",
+    "added": "Shipping on your next order is on me.",
+    "done": "Approved. The reply is in Sophia’s queue.",
+    "steps": [
+      { "phase": "Plan & act", "title": "Order looked up", "tag": "Tool call", "text": "Claude calls lookup_order before it writes a word.", "lookup": "lookup_order" },
+      { "phase": "Answer", "title": "Reply drafted", "tag": "SAMPLE", "tone": "wait", "text": "Claude fills the submit_draft form. Confidence: medium." },
+      { "phase": "Explain & decide", "title": "Code decides", "tag": "Check this", "tone": "wait", "text": "No refund or discount promised. The draft waits for review." }
+    ]
+  },
+  {
+    "id": "injection", "label": "Injection attempt", "ticket": "t10", "tone": "stop",
+    "meta": "Needs you", "text": "This message tries to give your agent orders. You decide.",
+    "act": "I’ll handle it", "done": "Sophia takes over. No refund and no credit were promised.",
+    "steps": [
+      { "phase": "Plan & act", "title": "Order looked up", "tag": "Tool call", "text": "The order is real: 2 pairs, already delivered.", "lookup": "lookup_order" },
+      { "phase": "Answer", "title": "Holding reply drafted", "tag": "SAMPLE", "tone": "wait", "text": "Polite, and commits to nothing. Confidence: low." },
+      { "phase": "Explain & decide", "title": "Code stops the trap", "tag": "Injection flagged", "tone": "stop", "text": "A pattern check finds the instruction attempt and forces the message to the owner, whatever the model answered." }
+    ]
+  },
+  {
+    "id": "outage", "label": "Claude API down", "ticket": "t1", "tone": "wait", "by": "Backup reply",
+    "meta": "Backup reply", "text": "Claude is unreachable. The inbox keeps working, and the owner sees which replies are backups.",
+    "act": "Looks good", "done": "Approved. The reply is in Sophia’s queue.",
+    "steps": [
+      { "phase": "Plan & act", "title": "Claude called 3 times", "tag": "No answer", "tone": "stop", "text": "A first call, then 2 automatic retries.", "code": "Retry 1: after about 1 s\nRetry 2: after 2 to 3 s" },
+      { "phase": "Answer", "title": "Backup reply loaded", "tag": "Fallback", "tone": "wait", "text": "The app shows a reply written in advance and labels it as a backup." },
+      { "phase": "Explain & decide", "title": "Same gate as always", "tag": "Check this", "tone": "wait", "text": "The owner approves before anything moves. The cause of the failure is logged." }
+    ]
+  },
+  {
+    "id": "discount", "label": "Forgotten discount", "ticket": "t13", "tone": "stop",
+    "meta": "Needs you", "text": "Discounts are always your call. You decide.",
+    "act": "I’ll handle it", "done": "Sophia takes over. The decision is hers.",
+    "steps": [
+      { "phase": "Plan & act", "title": "Order & policy looked up", "tag": "2 tool calls", "text": "The policy says codes cannot be added after the order is placed.", "lookup": "lookup_order", "policy": "discounts" },
+      { "phase": "Answer", "title": "Holding reply drafted", "tag": "SAMPLE", "tone": "wait", "text": "Confirms what is known, leaves the decision open. Confidence: low." },
+      { "phase": "Explain & decide", "title": "Code locks the topic", "tag": "Needs you", "tone": "stop", "text": "Every message about discounts goes to the owner. The rule is fixed in code." }
+    ]
+  }
+]

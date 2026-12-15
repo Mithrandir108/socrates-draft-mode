@@ -4,7 +4,9 @@
 Socrates Draft Mode is a prototype built for a Conversational AI Platform for eCommerce. A small store owner gets an AI agent that drafts replies to real-looking tickets. The owner **reviews** each draft and corrects it, **practices** with a dry run on all tickets, then **hands over** the topics the agent is ready for.
 
 ## Live demo
-https://draft-mode-fnegre.netlify.app (access code on request)
+https://draft-mode-fnegre.netlify.app: 4 scenarios, 1 click each, no code.
+
+Full app: https://draft-mode-fnegre.netlify.app/app.html (sample replies without a code, live agent with one, on request)
 
 ## Build note
 How it was built, checked and deployed, on one interactive page (light and dark):
@@ -23,14 +25,17 @@ Guardrails (server side): emails and phone numbers masked before leaving the ser
 
 ## Stack
 - Languages: JavaScript (React, Netlify Functions), Claude API
-- Front end: a single `index.html` (React 18, Tailwind and Babel from CDNs, no build step)
+- Demo page: `index.html` (plain HTML, CSS and JavaScript, fonts served from the repo)
+- Full app: `app.html` (React 18, Tailwind and Babel from CDNs, no build step)
 - Back end: Netlify Functions (Node), Claude API (default model `claude-haiku-5-5`, set with `MODEL`)
 - Optional: Airtable to log events and keep rules
 - Tests: Node's built-in test runner, plus an eval harness (`evals/`)
 
 ## Repo structure
 ```
-index.html              the whole app
+index.html              the demo page: 4 scenarios, 1 click each, no access code
+app.html                the full app, 5 steps
+assets/                 style, script and fonts of the demo page
 netlify.toml            Netlify build and functions config
 netlify/functions/
   draft.js              the agent: tools, guardrails, rule writing
@@ -52,6 +57,7 @@ Everything in `data/` is invented for the demo (fictional store "Trailbound Sock
 - `tickets.json`: 15 customer tickets
 - `faq.json`: 10 FAQ entries
 - `resources.json`: 10 help links shown in the app
+- `scenarios.json`: the 4 scenarios of the demo page
 - `config.json`: value settings (time cost, agent cost, Ready threshold)
 
 ## Run locally & tests
@@ -63,7 +69,7 @@ Set `ANTHROPIC_API_KEY` (and optionally `ACCESS_CODES`, `MODEL`) in your environ
 ```bash
 node --test tests/*.test.js
 ```
-50 tests, no network needed (Claude is faked).
+56 tests, no network needed (Claude is faked).
 
 ## Evals
 The unit tests check the code. The evals check the agent: every case goes through the same Netlify function as production, 3 times, and code graders check each draft.
