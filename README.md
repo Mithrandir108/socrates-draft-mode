@@ -4,13 +4,12 @@
 Socrates Draft Mode is a prototype built for a Conversational AI Platform for eCommerce. A small store owner gets an AI agent that drafts replies to real-looking tickets. The owner **reviews** each draft and corrects it, **practices** with a dry run on all tickets, then **hands over** the topics the agent is ready for.
 
 ## Live demo
-https://draft-mode-fnegre.netlify.app: 4 scenarios, 1 click each, no code.
+https://claude.ai/artifact/HB5D5m2ADn8UFRMoZrkhVe: 4 scenarios, 1 click each, no code.
 
-Full app: https://draft-mode-fnegre.netlify.app/app.html (sample replies without a code, live agent with one, on request)
+The full 5-step app (`app.html`) runs locally, see "Run locally & tests".
 
 ## Build note
-How it was built, checked and deployed, on one interactive page (light and dark):
-https://draft-mode-fnegre.netlify.app/docs/build-note.html
+How it was built, checked and deployed, on one interactive page (light and dark): open the demo, then "Read the build note" at the bottom of the page.
 
 Source: `docs/build-note.json`, rendered with the build-note skill.
 
