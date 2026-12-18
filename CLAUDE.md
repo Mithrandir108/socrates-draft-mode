@@ -7,3 +7,4 @@
 ## Working rules
 - One milestone = one branch = one PR. Never merge without Florian's OK in the chat.
 - API keys and secrets: never in the repo or in chat. Florian sets them in Netlify or GitHub.
+- Destructive commands (delete files, force push, reset, database migration): stop and ask Florian first.
