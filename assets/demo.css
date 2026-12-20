@@ -111,3 +111,9 @@ footer{font-size:16px;color:var(--muted)}
 .tour-pill{position:absolute;z-index:40;pointer-events:none;padding:5px 9px;border-radius:999px;background:#fff;color:#5B21B6;font:600 12px/1 "Inter Tight",Arial,sans-serif;letter-spacing:.02em;white-space:nowrap;box-shadow:0 0 0 1.5px #7C3AED,0 2px 6px rgba(16,16,16,.18);}
 @media (max-width:760px){.tour{border-radius:18px}.tour-line{font-size:15px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tour-target{animation:halo 1.4s ease-out infinite!important}}
+/* Step bar in vivid violet with white text, same logic as the violet Next control (Florian 2026-12-20) */
+.tour{background:#7C3AED;border-color:#7C3AED}
+.tour-line,.tour-line b{color:#fff}
+.tour-line i{color:rgba(255,255,255,.7)}
+.tour-replay{color:#fff;border-color:#fff}
+.tour-replay:hover{background:#fff;color:#5B21B6}
