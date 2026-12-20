@@ -78,7 +78,29 @@
     if (v.no) { $("no").textContent = v.no[0]; $("no").onclick = v.no[1]; }
     if (document.activeElement === $("no") && !v.no) $("yes").focus();
     const last = v.steps.length - 1;
+    guide(v);
     $("steps").replaceChildren(...v.steps.map((s, k) => stepNode(s, k + 1, play === "all" ? k * 260 : play === "last" && k === last ? 0 : null)));
+  }
+  // Guided tour: 1 step per scenario; the next button to click carries the "Next" pill.
+  const pill = el("span", "tour-pill", "Next"); pill.setAttribute("aria-hidden", "true"); pill.hidden = true; document.body.append(pill);
+  let target = null, tourDone = false;
+  function flag(b) { if (target) target.classList.remove("tour-target"); target = b; if (b) b.classList.add("tour-target"); }
+  function place() {
+    if (!target || !target.offsetParent) { pill.hidden = true; return; }
+    const r = target.getBoundingClientRect(); pill.hidden = false;
+    const x = Math.min(r.right + scrollX - pill.offsetWidth - 10, document.documentElement.clientWidth + scrollX - pill.offsetWidth - 6);
+    pill.style.left = `${Math.max(6, x)}px`; pill.style.top = `${r.top + scrollY - pill.offsetHeight / 2 - 2}px`;
+  }
+  (function loop() { place(); requestAnimationFrame(loop); })();
+  function guide(v) {
+    const line = $("tourLine"), n = scenarios.length, end = i === n - 1 && (stage === "done" || stage === "kept");
+    if (end) tourDone = true;
+    if (tourDone && end) {
+      line.textContent = "Tour done. Pick any scenario, or replay the tour."; $("tourReplay").hidden = false; flag(null); return;
+    }
+    $("tourReplay").hidden = true;
+    line.replaceChildren(el("b", "", `Step ${i + 1} of ${n}`), el("i", "", "·"), document.createTextNode(v.yes[0]));
+    flag($("yes"));
   }
   function to(s) { stage = s; if ($("no") === document.activeElement) $("yes").focus(); render("last"); }
   function pick(k) { i = k; stage = "draft"; edited = false; render("all"); }
@@ -89,10 +111,12 @@
     document.querySelector(".start").append(b);
   });
   $("replay").onclick = () => pick(i);
+  $("tourReplay").onclick = () => { tourDone = false; pick(0); $("yes").focus({ preventScroll: true }); $("tour").scrollIntoView({ block: "start", behavior: "smooth" }); };
   $("fold").onclick = () => {
     const shut = $("hood").classList.toggle("folded");
     $("fold").textContent = shut ? "Show steps" : "Hide steps";
     $("fold").setAttribute("aria-expanded", String(!shut));
   };
+  if (matchMedia("(max-width: 760px)").matches) $("fold").click();
   render("none");
 })();
