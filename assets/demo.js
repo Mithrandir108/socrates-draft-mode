@@ -88,6 +88,8 @@
   let live = false; const wake = () => { live = true; };
   document.addEventListener("pointerdown", wake, { once: true }); document.addEventListener("keydown", wake, { once: true });
   function flag(b) { if (target) target.classList.remove("tour-target"); target = b; if (b) b.classList.add("tour-target"); if (b && live) reveal(b); }
+  // At the end of the tour, bring the tour bar and the result under it back into view.
+  function showResult() { if (!live) return; requestAnimationFrame(() => { const t = document.getElementById("tour"); if (!t) return; const top = t.getBoundingClientRect().top; if (top < 0 || top > innerHeight * 0.35) scrollTo({ top: top + scrollY - 16, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }); }
   function reveal(b) { requestAnimationFrame(() => { if (target !== b || !b.offsetParent) return; const r = b.getBoundingClientRect(); if (r.top < 150 || r.bottom > innerHeight - 24) b.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }); }
   function place() {
     if (!target || !target.offsetParent) { pill.hidden = true; placeTip(target, false); return; }
@@ -124,7 +126,7 @@
     const line = $("tourLine"), n = scenarios.length, end = i === n - 1 && (stage === "done" || stage === "kept");
     if (end) tourDone = true;
     if (tourDone && end) {
-      line.textContent = "Tour done. Pick any scenario, or replay the tour."; $("tourReplay").hidden = false; setTip(""); flag(null); return;
+      line.textContent = "Tour done. Pick any scenario, or replay the tour."; $("tourReplay").hidden = false; setTip(""); flag(null); showResult(); return;
     }
     $("tourReplay").hidden = true;
     line.replaceChildren(el("b", "", `Step ${i + 1} of ${n}`), el("i", "", "·"), document.createTextNode(v.yes[0]));
