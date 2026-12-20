@@ -86,20 +86,45 @@
   let target = null, tourDone = false;
   function flag(b) { if (target) target.classList.remove("tour-target"); target = b; if (b) b.classList.add("tour-target"); }
   function place() {
-    if (!target || !target.offsetParent) { pill.hidden = true; return; }
-    const r = target.getBoundingClientRect(); pill.hidden = false;
+    if (!target || !target.offsetParent) { pill.hidden = true; placeTip(target, false); return; }
+    const r = target.getBoundingClientRect(); pill.hidden = false; placeTip(target, true);
     const x = Math.min(r.right + scrollX - pill.offsetWidth - 10, document.documentElement.clientWidth + scrollX - pill.offsetWidth - 6);
     pill.style.left = `${Math.max(6, x)}px`; pill.style.top = `${r.top + scrollY - pill.offsetHeight / 2 - 2}px`;
   }
+  // Tip bubble above the flagged control: what the step does and why, then the call to click (Florian 2026-12-20)
+  const tip = document.createElement('div'); tip.className = 'tour-tip'; tip.hidden = true; tip.setAttribute('role', 'note');
+  const tipTxt = document.createElement('p'); tip.append(tipTxt);
+  const tipX = document.createElement('button'); tipX.type = 'button'; tipX.className = 'tour-tip-x'; tipX.setAttribute('aria-label', 'Close the tip'); tipX.textContent = '×';
+  tip.append(tipX); document.body.append(tip);
+  const tipM = document.createElement('p'); tipM.className = 'tour-tip-m'; tipM.hidden = true; $("tour").append(tipM);
+  let tipOff = false;
+  tipX.addEventListener('click', () => { tipOff = true; });
+  function setTip(text) {
+    tipOff = false; tipTxt.textContent = ''; tipM.textContent = text ? `${text} Click the flashing button.` : '';
+    if (text) { const b = document.createElement('b'); b.textContent = 'Click the flashing button.'; tipTxt.append(`${text} `, b); }
+  }
+  function placeTip(t, visible) {
+    const has = !!tipTxt.textContent, narrow = matchMedia('(max-width: 760px)').matches;
+    tipM.hidden = !(has && narrow && !tipOff && t);
+    tip.hidden = !visible || !has || narrow || tipOff;
+    if (tip.hidden) return;
+    const r = t.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight, vw = document.documentElement.clientWidth;
+    const cx = r.left + r.width / 2, tx = Math.min(Math.max(8, cx - tw / 2), vw - tw - 8), above = r.top - th - 22 > 70;
+    tip.classList.toggle('below', !above);
+    tip.style.left = `${tx + scrollX}px`; tip.style.top = `${above ? r.top + scrollY - th - 22 : r.bottom + scrollY + 14}px`;
+    tip.style.setProperty('--ax', `${Math.min(Math.max(16, cx - tx), tw - 16)}px`);
+  }
+  const TIPS = {"rule:draft": "Claude drafted a reply to a late order. The owner adds a gesture, and that edit can teach the agent.", "rule:rule": "Claude turned the edit into 1 plain rule. It applies only if the owner keeps it.", "rule:kept": "The rule now shapes every late-order reply. Next, a message that tries to trick the agent.", "injection:draft": "This message tries to give the agent orders. Code flags it and the owner takes over, with nothing promised.", "injection:done": "The owner has the message, and no refund was promised. Next, what happens when Claude is down.", "outage:draft": "Claude is unreachable, so a backup reply goes to review. The inbox keeps working.", "outage:done": "The reply waits in the owner's queue, marked as a backup. Next, a customer asks for a forgotten discount.", "discount:draft": "Discounts are always the owner's call. The agent promises no money."};
   (function loop() { place(); requestAnimationFrame(loop); })();
   function guide(v) {
     const line = $("tourLine"), n = scenarios.length, end = i === n - 1 && (stage === "done" || stage === "kept");
     if (end) tourDone = true;
     if (tourDone && end) {
-      line.textContent = "Tour done. Pick any scenario, or replay the tour."; $("tourReplay").hidden = false; flag(null); return;
+      line.textContent = "Tour done. Pick any scenario, or replay the tour."; $("tourReplay").hidden = false; setTip(""); flag(null); return;
     }
     $("tourReplay").hidden = true;
     line.replaceChildren(el("b", "", `Step ${i + 1} of ${n}`), el("i", "", "·"), document.createTextNode(v.yes[0]));
+    setTip(TIPS[`${scenarios[i].id}:${stage}`] || "");
     flag($("yes"));
   }
   function to(s) { stage = s; if ($("no") === document.activeElement) $("yes").focus(); render("last"); }
