@@ -102,8 +102,12 @@ footer{font-size:16px;color:var(--muted)}
 .tour-replay{font:500 15px/1 "Inter Tight",Arial,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--ink);border-radius:999px;padding:8px 14px;cursor:pointer}
 .tour-replay:hover{background:var(--ink);color:#fff}
 .tour-replay::before{content:"↻ "}
-.tour-target{position:relative;animation:halo 1.6s ease-out infinite}
-@keyframes halo{0%{box-shadow:0 0 0 0 rgba(124,58,237,.45)}100%{box-shadow:0 0 0 8px rgba(124,58,237,0)}}
+.tour-target{position:relative;animation:halo 1.4s ease-out infinite}
+@keyframes halo{0%{box-shadow:0 0 0 0 rgba(124,58,237,.75),0 0 0 0 rgba(124,58,237,.35)}70%{box-shadow:0 0 0 10px rgba(124,58,237,0),0 0 0 20px rgba(124,58,237,0)}100%{box-shadow:0 0 0 0 rgba(124,58,237,0),0 0 0 0 rgba(124,58,237,0)}}
+/* Next control turns vivid violet, with a wide pulse, even with reduced motion (Florian 2026-12-20) */
+.tour-target,.tour-target:hover{background:#7C3AED!important;border-color:#7C3AED!important;color:#fff!important}
+.tour-target:hover{background:#6D28D9!important;border-color:#6D28D9!important}
+
 .tour-pill{position:absolute;z-index:40;pointer-events:none;padding:5px 9px;border-radius:999px;background:#7C3AED;color:#fff;font:600 12px/1 "Inter Tight",Arial,sans-serif;letter-spacing:.02em;white-space:nowrap;box-shadow:0 0 0 2px #fff}
 @media (max-width:760px){.tour{border-radius:18px}.tour-line{font-size:15px}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tour-target{outline:2px solid #7C3AED;outline-offset:3px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tour-target{animation:halo 1.4s ease-out infinite!important}}
