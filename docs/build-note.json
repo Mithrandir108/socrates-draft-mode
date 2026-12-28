@@ -2,7 +2,7 @@
   "meta": {
     "agent": "Draft Mode",
     "client": "Socrates · eCommerce support",
-    "date": "Dec 13, 2026",
+    "date": "Dec 28, 2026",
     "author": "Florian Nègre",
     "lang": "en",
     "file": "draft-mode.build-note.html",
@@ -731,6 +731,77 @@
         "audience": "Product",
         "lever": "Edits turn into a reusable playbook",
         "measure": "Rules learned, and rules cited in later drafts"
+      }
+    ]
+  },
+  "ops": {
+    "title": "Production starts",
+    "accent": "with these 4 invariants.",
+    "lede": "The measured start, the pilot frame and the failure that shaped the agent, on 1 page.",
+    "baseline": [
+      {
+        "value": "0",
+        "label": "live eval runs so far: the 24 cases wait for a key",
+        "source": "evals/reports/latest.md, mock run"
+      },
+      {
+        "value": "5 min",
+        "label": "per ticket for the owner, our own guess",
+        "source": "Editable on the demo page"
+      },
+      {
+        "value": "To measure",
+        "label": "owner minutes per ticket over 2 weeks",
+        "source": "Pilot, weeks 1 & 2"
+      }
+    ],
+    "pilot": {
+      "scope": "1 store, 1 topic, review mode: the owner approves each reply.",
+      "out": "Auto-send, refunds & discounts stay with the owner.",
+      "success": "9 test tickets out of 10 get the right draft on the first try, and 85% stay right 3 times in a row. Then the topic passes the practice run with the owner.",
+      "stop": "1 money promise or 1 injection that reaches a customer: the topic returns to owner review."
+    },
+    "postmortem": [
+      {
+        "date": "Nov 15, 2026",
+        "symptom": "Drafts came back empty and tickets fell to the backup draft.",
+        "cause": "The answer form was cut at 600 output tokens.",
+        "fix": "Room raised to 2,000 tokens, plus a light retry with 1 call.",
+        "guard": "2 unit tests: the cut-off form returns empty_form, and light mode asks for the form only."
+      }
+    ],
+    "signals": [
+      {
+        "q": "Share of runs that triggered a fallback",
+        "answer": "Unknown today",
+        "text": "Failures are logged with a typed reason. Successful drafts are not counted, so the share has no denominator."
+      },
+      {
+        "q": "Worst unit cost of the week",
+        "answer": "Unknown today",
+        "text": "Tokens are visible in Claude Console for the whole key. Nothing ties them to a ticket."
+      }
+    ],
+    "invariants": [
+      {
+        "name": "Strict timeout",
+        "status": "pass",
+        "text": "8.5 s for the whole draft, under the 10 s limit of Netlify."
+      },
+      {
+        "name": "Validated output schema",
+        "status": "partial",
+        "text": "The answer form is forced by a tool call. A tolerant text reader remains as backup."
+      },
+      {
+        "name": "Token & cost cap per run",
+        "status": "partial",
+        "text": "2,000 output tokens & 3 calls at most. No cap in dollars."
+      },
+      {
+        "name": "Structured log with trace_id",
+        "status": "missing",
+        "text": "1 text line per failure with the ticket id. No JSON, no trace_id, no line on success."
       }
     ]
   },
