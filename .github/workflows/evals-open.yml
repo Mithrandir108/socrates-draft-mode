@@ -19,7 +19,7 @@ jobs:
     env:
       MODEL: Qwen3.5-4B-Q4_K_M
       MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
-      ANTHROPIC_BASE_URL: http://127.0.0.1:8080
+      OPEN_MODEL_URL: http://127.0.0.1:8080
       ANTHROPIC_API_KEY: local-server-no-key
       TIME_BUDGET_MS: 900000
     steps:

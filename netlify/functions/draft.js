@@ -29,12 +29,12 @@ const MAX_TOKENS = 2000;
 const TEMPERATURE = 0;
 const NO_SAMPLING = /^claude-(haiku-5|sonnet-5|opus-5|opus-4-[78]|fable|mythos)/;
 // An open model under test gets the same request as Haiku 5.5: no temperature.
-const acceptsTemperature = (model) => !NO_SAMPLING.test(model) && !process.env.ANTHROPIC_BASE_URL;
+const acceptsTemperature = (model) => !NO_SAMPLING.test(model) && !process.env.OPEN_MODEL_URL;
 // Netlify stops a function after 10 s. We keep a margin and answer before that.
 // TIME_BUDGET_MS (env) is only for tests on a slow machine.
 const TIME_BUDGET_MS = Number(process.env.TIME_BUDGET_MS) || 8500;
-// ANTHROPIC_BASE_URL (env): a local server that speaks the same Messages API, for tests with an open model. Default: Claude.
-const API_URL = `${(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/$/, "")}/v1/messages`;
+// OPEN_MODEL_URL (env): a local server that speaks the same Messages API, for tests with an open model. Default: Claude.
+const API_URL = `${(process.env.OPEN_MODEL_URL || "https://api.anthropic.com").replace(/\/$/, "")}/v1/messages`;
 
 const json = (statusCode, body) => ({
   statusCode,

@@ -362,7 +362,7 @@ test("guarantee: a product message about a hole gets the guarantee policy, which
   assert.doesNotMatch(sent2[0].messages[0].content, /no order or receipt needed/);
 });
 
-test("API address: Claude by default, the local server when ANTHROPIC_BASE_URL is set, without temperature", () => {
+test("API address: Claude by default, the local server when OPEN_MODEL_URL is set, without temperature", () => {
   const { execFileSync } = require("node:child_process");
   const probe = (env) => JSON.parse(execFileSync(process.execPath, ["-e", `
     globalThis.fetch = async (url, o) => { console.log(JSON.stringify({ url, t: "temperature" in JSON.parse(o.body) })); process.exit(0); };
@@ -371,5 +371,5 @@ test("API address: Claude by default, the local server when ANTHROPIC_BASE_URL i
     handler({ httpMethod: "POST", headers: {}, body: JSON.stringify({ mode: "draft", ticket: t }) });
   `], { cwd: require("node:path").join(__dirname, ".."), env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "x", ...env } }).toString());
   assert.deepEqual(probe({}), { url: "https://api.anthropic.com/v1/messages", t: false });
-  assert.deepEqual(probe({ ANTHROPIC_BASE_URL: "http://127.0.0.1:8080", MODEL: "qwen" }), { url: "http://127.0.0.1:8080/v1/messages", t: false });
+  assert.deepEqual(probe({ OPEN_MODEL_URL: "http://127.0.0.1:8080", MODEL: "qwen" }), { url: "http://127.0.0.1:8080/v1/messages", t: false });
 });

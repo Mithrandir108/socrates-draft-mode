@@ -5,7 +5,7 @@
 //   npm run evals                     3 trials per case, real Claude (needs ANTHROPIC_API_KEY)
 //   npm run evals -- --trials 1       quicker, cheaper
 //   npm run evals -- --suite regression
-//   npm run evals -- --open --report open   an open model behind ANTHROPIC_BASE_URL (workflow evals-open.yml). $0, says nothing about Claude
+//   npm run evals -- --open --report open   an open model behind OPEN_MODEL_URL (workflow evals-open.yml). $0, says nothing about Claude
 //   npm run evals -- --mock           no key, no cost: a fake Claude checks the harness itself (score means nothing)
 //
 // Exit code 1 when the regression suite is under the gate in evals/config.json. The capability suite never blocks.
@@ -26,7 +26,7 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
 const MOCK = args.includes("--mock");
 const OPEN = args.includes("--open");
-if (OPEN && !(process.env.ANTHROPIC_BASE_URL && process.env.MODEL)) { console.error("--open needs ANTHROPIC_BASE_URL and MODEL."); process.exit(2); }
+if (OPEN && !(process.env.OPEN_MODEL_URL && process.env.MODEL)) { console.error("--open needs OPEN_MODEL_URL and MODEL."); process.exit(2); }
 const config = read("evals/config.json");
 const TRIALS = Number(opt("trials", config.trials));
 const SUITE = opt("suite", "all");
