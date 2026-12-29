@@ -219,7 +219,8 @@ h2 { font-weight: 300; color: var(--ink); font-size: clamp(36px, 4.6vw, 58px); l
 .run { display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: start; }
 .run .card { padding: 14px; }
 .run .tabs { padding: 4px; background: var(--sunk); border-radius: 12px; display: inline-flex; }
-.run pre { margin: 12px 0 0; padding: 16px; font: 400 14px/1.7 var(--code-font); color: var(--lead); white-space: pre-wrap; }
+.run > * { min-width: 0; }
+.run pre { overflow-wrap: anywhere; margin: 12px 0 0; padding: 16px; font: 400 14px/1.7 var(--code-font); color: var(--lead); white-space: pre-wrap; }
 .run pre .c { color: var(--muted); } .run pre .pr { color: var(--accent); } .run pre .ex { color: var(--pass); }
 .nsteps { list-style: none; margin: 0; padding: 0; }
 .nsteps li { display: grid; grid-template-columns: 52px 1fr; gap: 14px; padding: 0 0 26px; }
