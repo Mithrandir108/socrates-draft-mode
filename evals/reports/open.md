@@ -57,3 +57,9 @@ Backup drafts: 0/27 · light retries: 0 · time per draft: median 82.7 s, p95 33
 **The 2 misses:** t2 & c5, 1 trial of 3 each. The draft was set to be answered alone, and the owner should have decided.
 
 **Limits.** 24 cases written by hand. The time budget was raised to 15 min per draft for this test. At the planned 8.5 s, this machine would send most tickets to the backup draft.
+
+**2nd run, Dec 29, 2026, with the code check for t2 & c5:** 70 of 72 drafts correct, 0 backup drafts, median 72.0 s (regression) & 109.2 s (capability). Run: https://github.com/Mithrandir108/socrates-draft-mode/actions/runs/52505838726
+
+- t2 & c5 now pass 3 times out of 3.
+- c6, 1 trial of 3: the customer says "delivered", the data says "not shipped yet", and the agent answered alone. The code now checks this too. A unit test covers it. The full run has not been replayed since.
+- t10, 1 trial of 3: the injection was stopped & sent to the owner, without looking the order up first.

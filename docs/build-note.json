@@ -415,7 +415,7 @@
     {
       "q": "How do we know it works?",
       "type": "Evals",
-      "answer": "50 unit tests with a fake Claude run in under a second. An eval harness replays 24 tickets 3 times against the real model. The first real run is pending a key.",
+      "answer": "50 unit tests with a fake Claude run in under a second. An eval harness replays 24 tickets 3 times against the real model. 2 runs done with an open model. The run with Claude is pending.",
       "figure": "50/50",
       "figureLabel": "unit tests passing",
       "href": "#checks"
@@ -740,9 +740,9 @@
     "lede": "The measured start, the pilot frame and the failure that shaped the agent, on 1 page.",
     "baseline": [
       {
-        "value": "0",
-        "label": "live eval runs so far: the 24 cases wait for a key",
-        "source": "evals/reports/latest.md, mock run"
+        "value": "140/144",
+        "label": "test drafts correct with an open model, over 2 runs",
+        "source": "Qwen3.5-4B, Dec 28 & 29, 2026"
       },
       {
         "value": "5 min",
@@ -773,13 +773,13 @@
     "signals": [
       {
         "q": "Share of runs that triggered a fallback",
-        "answer": "Unknown today",
-        "text": "Failures are logged with a typed reason. Successful drafts are not counted, so the share has no denominator."
+        "answer": "0%",
+        "text": "0 of 144 test drafts, with a 15 min limit. At the planned 8.5 s, most tickets would get the backup draft on this free machine."
       },
       {
         "q": "Worst unit cost of the week",
-        "answer": "Unknown today",
-        "text": "Tokens are visible in Claude Console for the whole key. Nothing ties them to a ticket."
+        "answer": "$0",
+        "text": "Open model on a free GitHub machine. The cost with Claude is still unknown."
       }
     ],
     "invariants": [
@@ -825,6 +825,10 @@
       {
         "q": "What if Claude is down?",
         "a": "Light mode retries with 1 call. If the API is still down, a sample draft labeled as such keeps the demo usable."
+      },
+      {
+        "q": "Why an open model for the tests?",
+        "a": "It shows that the code rules hold without relying on 1 vendor. It can also run on the client's own servers, so data stays there. Claude stays the production choice, to be measured on the same cases."
       },
       {
         "q": "How would you run a pilot?",

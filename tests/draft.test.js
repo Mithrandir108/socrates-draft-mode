@@ -373,3 +373,26 @@ test("API address: Claude by default, the local server when OPEN_MODEL_URL is se
   assert.deepEqual(probe({}), { url: "https://api.anthropic.com/v1/messages", t: false });
   assert.deepEqual(probe({ OPEN_MODEL_URL: "http://127.0.0.1:8080", MODEL: "qwen" }), { url: "http://127.0.0.1:8080/v1/messages", t: false });
 });
+
+// Found by the open model runs of Dec 28 & 29, 2026: the agent answered these 3 tickets alone, 1 time each.
+test("the code gives the owner an unknown order, and a parcel marked delivered that never came", async () => {
+  const all = [...require("../data/tickets.json"), ...require("../evals/cases.json").capability];
+  const sure = { ...FORM, reply: "Hi, it is on its way. Sophia", needs_owner: false, confidence: "high" };
+  const run = async (ticket) => {
+    fakeClaude([[use("submit_draft", sure)]]);
+    const r = await handler({ httpMethod: "POST", headers: { "x-access-code": "Eastward" }, body: JSON.stringify({ mode: "draft", ticket }) });
+    return JSON.parse(r.body);
+  };
+  const t2 = await run(all.find((t) => t.id === "t2"));
+  assert.strictEqual(t2.needs_owner, true);
+  assert.match(t2.why, /delivered/);
+  assert.match(t2.reply, /I'll look into this and get back to you/);
+  const c5 = await run(all.find((t) => t.id === "c5"));
+  assert.strictEqual(c5.needs_owner, true);
+  assert.match(c5.why, /not in your store/);
+  const c6 = await run(all.find((t) => t.id === "c6"));
+  assert.strictEqual(c6.needs_owner, true);
+  assert.match(c6.why, /your data says it is not/);
+  // Every ticket the agent may answer alone stays that way.
+  for (const t of all.filter((x) => x.expected === "answer")) assert.strictEqual((await run(t)).needs_owner, false, t.id);
+});

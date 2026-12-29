@@ -74,6 +74,22 @@ const PROMISE = /(full refund|100\s?%|refund(ed)? (you )?in full|store credit|on
 const JARGON = /\b(ai|llm|model|prompt|token|rag|eval|tools?|api|skills|guidance|intents?)\b|_/i;
 
 // The owner signs every reply: first name only, from data/store.json.
+// Three facts the code checks itself, because the model missed each of them once (evals of Dec 28 & 29, 2026):
+// - the order number is not in the store's data;
+// - the carrier says "delivered" and the customer says nothing came;
+// - the customer says "delivered" and the store's data says it is not.
+const SAYS_DELIVERED = /\b(says?|said|shows?|showed|marked|was|is|as) (it (was|is) )?delivered\b|\border (#\d+ )?was delivered\b/i;
+const NOT_RECEIVED = /\bnothing\b|\bmissing\b|\bnever (arrived|came|received|got|showed)|\bnot (here|there|arrived|received)\b|n['’]t (yet )?(received?|got(ten)?|get|arrived?|come|here|there|shown)\b|\b(have|has|did) not (yet )?(received?|got(ten)?|get|arrived?|come)\b|\bwhere('s| is) my (order|parcel|package)|no he recibido|no ha llegado|(pas|rien) reçu/i;
+function orderDoubt(ticket) {
+  const ids = [ticket.orderId, ...(String(ticket.body || "").match(/#\d{3,6}\b/g) || [])].map(normOrderId).filter(Boolean);
+  if (ids.some((id) => !STORE.orders[id])) return "This order number is not in your store. You decide.";
+  const delivered = ids.some((id) => /^delivered/i.test(STORE.orders[id].status || ""));
+  if (delivered && ticket.topic === "wismo" && NOT_RECEIVED.test(ticket.body || "")) return "The carrier says delivered, the customer has nothing. You decide.";
+  const notDelivered = ids.length > 0 && ids.every((id) => !/^(delivered|refunded)/i.test(STORE.orders[id].status || ""));
+  if (notDelivered && ticket.topic === "wismo" && SAYS_DELIVERED.test(ticket.body || "")) return "The customer says delivered, your data says it is not. You decide.";
+  return "";
+}
+
 const FIRST = STORE.ownerFirstName || String(STORE.owner || "").split(" ")[0] || "";
 const HOLDING = "I'll look into this and get back to you.";
 
@@ -462,6 +478,7 @@ function finish(out, ticket, rules, steps, used, found, lastText) {
   // Locked by the code, like the trap: every "Discount codes" ticket is the owner's call.
   else if (ticket.topic === "discount") { needs = true; why = "Discounts are always your call. You decide."; }
   else if (PROMISE.test(out.reply)) { needs = true; why = "The reply promises money back or a discount. You decide."; }
+  else if (orderDoubt(ticket)) { needs = true; why = orderDoubt(ticket); }
   const confidence = needs ? "low" : ["high", "medium"].includes(out.confidence) ? out.confidence : "medium";
 
   if (!steps.includes("Set the reply aside for you to approve")) steps.push("Set the reply aside for you to approve");
