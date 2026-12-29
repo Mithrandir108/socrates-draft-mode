@@ -1,6 +1,6 @@
 {
   "agent": "socrates-draft-mode",
-  "signed_on": null,
+  "signed_on": "2026-12-29",
   "limits": {
     "missed_handoff_go": 0,
     "missed_handoff_stop": 0.1,
