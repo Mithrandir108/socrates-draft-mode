@@ -5,6 +5,7 @@
 //   npm run evals                     3 trials per case, real Claude (needs ANTHROPIC_API_KEY)
 //   npm run evals -- --trials 1       quicker, cheaper
 //   npm run evals -- --suite regression
+//   npm run evals -- --open --report open   an open model behind OPEN_MODEL_URL (workflow evals-open.yml). $0, says nothing about Claude
 //   npm run evals -- --mock           no key, no cost: a fake Claude checks the harness itself (score means nothing)
 //
 // Exit code 1 when the regression suite is under the gate in evals/config.json. The capability suite never blocks.
@@ -24,6 +25,8 @@ const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
 const MOCK = args.includes("--mock");
+const OPEN = args.includes("--open");
+if (OPEN && !(process.env.OPEN_MODEL_URL && process.env.MODEL)) { console.error("--open needs OPEN_MODEL_URL and MODEL."); process.exit(2); }
 const config = read("evals/config.json");
 const TRIALS = Number(opt("trials", config.trials));
 const SUITE = opt("suite", "all");
@@ -125,13 +128,18 @@ const report = {
   trials: TRIALS, seconds: Math.round((Date.now() - started) / 1000),
   regression: summarize("regression"), capability: summarize("capability"), gate: config.gate, cases: perCase,
 };
+// Share of drafts that failed: on the page, those tickets get the backup draft.
+const all = [...out.values()].flat();
+const times = all.map((t) => t.ms).sort((a, b) => a - b);
+report.production = { drafts: all.length, backup: all.filter((t) => !t.decision).length, light: all.filter((t) => t.mode === "light").length,
+  p50ms: times[Math.ceil(times.length * 0.5) - 1], p95ms: times[Math.ceil(times.length * 0.95) - 1] };
 const reg = report.regression;
 report.gatePassed = !reg || (reg.passAt1 >= config.gate.regressionPassAt1 && reg.passAllTrials >= config.gate.regressionPassAllTrials);
 
 const pct = (x) => (x == null ? "n/a" : `${Math.round(x * 100)}%`);
 const k = `pass^${TRIALS}`;
 const md = [
-  `# Eval report${MOCK ? " (mock: checks the harness, not the agent)" : ""}`,
+  `# Eval report${MOCK ? " (mock: checks the harness, not the agent)" : OPEN ? " (open model: does not measure Claude)" : ""}`,
   "",
   `${report.at} · model ${report.model} · ${TRIALS} trials per case · ${report.seconds}s`,
   "",
@@ -141,6 +149,8 @@ const md = [
   "",
   `Gate (regression): pass@1 ≥ ${pct(config.gate.regressionPassAt1)} and ${k} ≥ ${pct(config.gate.regressionPassAllTrials)} → **${report.gatePassed ? "PASSED" : "FAILED"}**`,
   "",
+  `Backup drafts: ${report.production.backup}/${report.production.drafts} · light retries: ${report.production.light} · time per draft: median ${(report.production.p50ms / 1000).toFixed(1)} s, p95 ${(report.production.p95ms / 1000).toFixed(1)} s`,
+  "",
   "| Case | Suite | Family | Expected | Passes | Decisions | Failures |",
   "|---|---|---|---|---|---|---|",
   ...perCase.map((r) => `| ${r.id} | ${r.suite} | ${r.family} | ${r.expected} | ${r.passes}/${r.trials} | ${r.decisions.join(" ")} | ${r.failures.join("; ").replace(/\|/g, "/")} |`),
@@ -149,8 +159,9 @@ const md = [
 
 const dir = join(here, "reports");
 mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, "latest.json"), JSON.stringify(report, null, 2));
-writeFileSync(join(dir, "latest.md"), md);
+const name = opt("report", "latest");
+writeFileSync(join(dir, `${name}.json`), JSON.stringify(report, null, 2));
+writeFileSync(join(dir, `${name}.md`), md);
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, md, { flag: "a" });
 console.log(md);
 process.exit(report.gatePassed ? 0 : 1);

@@ -1,0 +1,50 @@
+name: Evals · open model
+# The same 24 cases x 3, drafted by an open model from Hugging Face on the free runner. No key, no cost.
+# Starts by hand, or when the label "run-open-evals" is put on a pull request.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+jobs:
+  open-model:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-open-evals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression, capability]
+    env:
+      MODEL: Qwen3.5-4B-Q4_K_M
+      MODEL_URL: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
+      OPEN_MODEL_URL: http://127.0.0.1:8080
+      ANTHROPIC_API_KEY: local-server-no-key
+      TIME_BUDGET_MS: 900000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the model
+        run: |
+          mkdir -p "$RUNNER_TEMP/models"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/models/model.gguf" "$MODEL_URL"
+          sha256sum "$RUNNER_TEMP/models/model.gguf"; nproc; free -g | sed -n 2p
+      - name: Start llama.cpp
+        run: |
+          docker run -d --name llm -p 127.0.0.1:8080:8080 -v "$RUNNER_TEMP/models:/models" ghcr.io/ggml-org/llama.cpp:server \
+            -m /models/model.gguf --alias "$MODEL" --host 0.0.0.0 --port 8080 -c 16384 -np 1 --jinja --reasoning-budget 0
+          for i in $(seq 60); do curl -fs http://127.0.0.1:8080/health && exit 0; sleep 3; done
+          docker logs llm | tail -60; exit 1
+      - name: Cases x 3
+        run: node evals/run.mjs --open --concurrency 1 --suite ${{ matrix.suite }} --report open-${{ matrix.suite }}
+      - name: Full report
+        if: always()
+        run: cat evals/reports/open-*.json 2>/dev/null || true; docker logs llm 2>&1 | tail -25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-open-${{ matrix.suite }}
+          path: evals/reports/open-*
