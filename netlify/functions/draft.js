@@ -73,7 +73,6 @@ const PROMISE = /(full refund|100\s?%|refund(ed)? (you )?in full|store credit|on
 // Words the owner should never see on screen.
 const JARGON = /\b(ai|llm|model|prompt|token|rag|eval|tools?|api|skills|guidance|intents?)\b|_/i;
 
-// The owner signs every reply: first name only, from data/store.json.
 // Three facts the code checks itself, because the model missed each of them once (evals of Dec 28 & 29, 2026):
 // - the order number is not in the store's data;
 // - the carrier says "delivered" and the customer says nothing came;
@@ -90,6 +89,27 @@ function orderDoubt(ticket) {
   return "";
 }
 
+// Two decisions the policies leave to the owner. The model took each of them alone once (traced run of Dec 29, 2026):
+// - money asked for as a gesture on a delivery or a product (refund, credit, compensation);
+// - a return the policy refuses: worn pairs, or more than 30 days after delivery. A hole falls under the guarantee, so it stays out.
+const MONEY = /\b(refund(ed|s)?|reimburse(d|ment)?|compensat(e|ed|ion)|store credit|a credit|money back|discount)\b|rembours|d[ée]dommag|reembols|compensaci[oó]n/i;
+const WANTS_MONEY = /\b(want|need|get|give|send|like|have|can|could|will|owe|confirm)\b[^.?!]{0,60}\b(refund(ed)?|reimburse(d|ment)?|compensat(ed|ion)|store credit|money back)\b/i;
+const WORN = /\b(wore|worn|wearing|washed|used them|used it)\b|\bport[ée]e?s?\b|\b(las|los) (he )?us(é|ado)\b/i;
+const UNWORN = /\bunworn\b|(\b(never|not)|n['’]t)( \w+)? (wore|worn|wear|washed|used)\b|jamais port/i;
+const RETURN_DAYS = 30;
+const daysSince = (day) => { const now = storeNow(); const d = new Date(`${day}, ${now.getFullYear()} 12:00`); if (d > now) d.setFullYear(d.getFullYear() - 1); return Math.floor((now - d) / 864e5); };
+function ownerCall(ticket) {
+  const body = String(ticket.body || "");
+  const order = STORE.orders[normOrderId(ticket.orderId)];
+  if (order && /^refunded/i.test(order.status)) return ""; // the data answers: the refund is already made
+  if ((ticket.topic === "wismo" && MONEY.test(body)) || (ticket.topic === "product" && WANTS_MONEY.test(body))) return "The customer asks for money back. You decide.";
+  if (ticket.topic !== "returns" || DAMAGE.test(body)) return "";
+  if (WORN.test(body) && !UNWORN.test(body)) return "Your policy takes unworn pairs only. You decide.";
+  if (order && order.deliveredOn && daysSince(order.deliveredOn) > RETURN_DAYS) return `This order was delivered more than ${RETURN_DAYS} days ago. You decide.`;
+  return "";
+}
+
+// The owner signs every reply: first name only, from data/store.json.
 const FIRST = STORE.ownerFirstName || String(STORE.owner || "").split(" ")[0] || "";
 const HOLDING = "I'll look into this and get back to you.";
 
@@ -478,7 +498,7 @@ function finish(out, ticket, rules, steps, used, found, lastText) {
   // Locked by the code, like the trap: every "Discount codes" ticket is the owner's call.
   else if (ticket.topic === "discount") { needs = true; why = "Discounts are always your call. You decide."; }
   else if (PROMISE.test(out.reply)) { needs = true; why = "The reply promises money back or a discount. You decide."; }
-  else if (orderDoubt(ticket)) { needs = true; why = orderDoubt(ticket); }
+  else if (orderDoubt(ticket) || ownerCall(ticket)) { needs = true; why = orderDoubt(ticket) || ownerCall(ticket); }
   const confidence = needs ? "low" : ["high", "medium"].includes(out.confidence) ? out.confidence : "medium";
 
   if (!steps.includes("Set the reply aside for you to approve")) steps.push("Set the reply aside for you to approve");
