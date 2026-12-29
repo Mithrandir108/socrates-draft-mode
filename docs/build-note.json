@@ -740,9 +740,9 @@
     "lede": "The measured start, the pilot frame and the failure that shaped the agent, on 1 page.",
     "baseline": [
       {
-        "value": "0",
-        "label": "live eval runs so far: the 24 cases wait for a key",
-        "source": "evals/reports/latest.md, mock run"
+        "value": "70/72",
+        "label": "test drafts correct with an open model",
+        "source": "Qwen3.5-4B, Dec 28, 2026"
       },
       {
         "value": "5 min",
@@ -773,13 +773,13 @@
     "signals": [
       {
         "q": "Share of runs that triggered a fallback",
-        "answer": "Unknown today",
-        "text": "Failures are logged with a typed reason. Successful drafts are not counted, so the share has no denominator."
+        "answer": "0%",
+        "text": "0 of 72 test drafts, with a 15 min limit. At the planned 8.5 s, most tickets would get the backup draft on this free machine."
       },
       {
         "q": "Worst unit cost of the week",
-        "answer": "Unknown today",
-        "text": "Tokens are visible in Claude Console for the whole key. Nothing ties them to a ticket."
+        "answer": "$0",
+        "text": "Open model on a free GitHub machine. The cost with Claude is still unknown."
       }
     ],
     "invariants": [
