@@ -1,0 +1,32 @@
+name: Langfuse check
+# About 1 minute, no model, no cost: sends the mock runs to Langfuse, reads 1 trace back, creates the dashboard.
+# Starts by hand, or when the label "langfuse-check" is put on a pull request. Use it after adding or changing the keys.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'langfuse-check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: https://cloud.langfuse.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Are the 2 keys there?
+        run: |
+          [ -n "$LANGFUSE_PUBLIC_KEY" ] && [ -n "$LANGFUSE_SECRET_KEY" ] && exit 0
+          echo "::error::LANGFUSE_PUBLIC_KEY or LANGFUSE_SECRET_KEY is missing. Add them in Settings > Secrets and variables > Actions."; exit 1
+      - run: npm ci --prefix observability
+      - run: npm run evals:mock
+      - name: Read 1 trace back
+        run: node observability/verify.mjs evals/reports/latest.json
+      - run: node observability/dashboard.mjs

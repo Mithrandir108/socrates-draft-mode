@@ -14,7 +14,9 @@ import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { grade } from "./graders.mjs";
+import { connect, yes, num } from "../observability/langfuse.mjs";
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -54,7 +56,9 @@ delete process.env.ACCESS_CODE;
 if (MOCK) {
   process.env.ANTHROPIC_API_KEY = "mock";
   // Fake Claude: looks the order up, then answers with the expected decision. Proves the plumbing, not the agent.
+  const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, o) => {
+    if (!String(url?.url ?? url).endsWith("/v1/messages")) return realFetch(url, o); // only Claude is faked
     const body = JSON.parse(o.body);
     const msg = String(body.messages[0].content);
     const id = (msg.match(/^Ticket (\S+)\./) || [])[1];
@@ -72,6 +76,28 @@ if (MOCK) {
   process.exit(2);
 }
 const { handler } = require("../netlify/functions/draft.js");
+
+// ---------- Langfuse ----------
+const model = MOCK ? "mock" : process.env.MODEL || "claude-haiku-5-5";
+const version = process.env.GITHUB_SHA?.slice(0, 7) ?? null;
+const maskPersonal = (s) => s.replace(/[^\s@"]+@[^\s@"]+\.[^\s@"]+/g, "[email hidden]");
+// Mock runs go to a dataset of their own, so they never mix with real model runs.
+const dataset = MOCK ? "socrates-draft-mode-check" : "socrates-draft-mode";
+const lf = await connect({ agent: dataset, model, version: version ?? undefined, tags: [MOCK ? "mock" : OPEN ? "open" : "live"], mask: maskPersonal });
+// Adds up the tokens of all the calls of 1 run, whether Langfuse is on or not.
+const tokens = new AsyncLocalStorage();
+require("../netlify/lib/observe.js").plug({
+  traceId: lf.traceId,
+  observe: (meta, fn, describe) => lf.observe(meta, () => {
+    const r = fn();
+    if (meta.type === "generation") r.then((d) => tokens.getStore()?.push(d.usage ?? null), () => tokens.getStore()?.push(null));
+    return r;
+  }, describe),
+});
+const costOf = (calls) => {
+  const p = config.price_per_mtok_usd[model];
+  return !p || !calls.length || calls.includes(null) ? null : calls.reduce((s, u) => s + (u.input_tokens * p.input + u.output_tokens * p.output) / 1e6, 0);
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ticketOf = (c) => ({ id: c.id, topic: c.topic, customer: c.customer, orderId: c.orderId, subject: c.subject, body: c.body });
@@ -92,20 +118,25 @@ async function trial(c) {
 }
 
 // ---------- Run ----------
-const jobs = cases.flatMap((c) => Array.from({ length: TRIALS }, (_, i) => ({ c, i })));
-const out = new Map(cases.map((c) => [c.id, []]));
-let next = 0;
-async function worker() {
-  while (next < jobs.length) {
-    const { c } = jobs[next++];
-    const r = await trial(c);
-    const g = r.ok ? grade(c, r.d, ctx) : { pass: false, failed: [`error: ${r.reason}`], results: {} };
-    out.get(c.id).push({ pass: g.pass, failed: g.failed, ms: r.ms, mode: r.d?.mode, decision: r.d ? (r.d.needs_owner ? "needs_you" : "answer") : null, reply: r.d?.reply });
-    process.stdout.write(g.pass ? "." : "x");
-  }
+async function runOne(c) {
+  const calls = [];
+  const r = await tokens.run(calls, () => trial(c));
+  const g = r.ok ? grade(c, r.d, ctx) : { pass: false, failed: [`error: ${r.reason}`], results: {} };
+  process.stdout.write(g.pass ? "." : "x");
+  return { pass: g.pass, failed: g.failed, results: g.results, ms: r.ms, mode: r.d?.mode, decision: r.d ? (r.d.needs_owner ? "needs_you" : "answer") : null, reply: r.d?.reply, cost_usd: costOf(calls) };
 }
 const started = Date.now();
-await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, worker));
+const out = await lf.runTrials({
+  dataset, cases, trials: TRIALS, concurrency: CONCURRENCY, runName: `${model} · ${version ?? "local"} · ${process.env.GITHUB_RUN_ID ?? Date.now()}`,
+  description: "24 fictional support tickets with the expected decision. Source of truth: evals/cases.json & data/tickets.json in the repo.",
+  toItem: (c) => ({ input: ticketOf(c), expectedOutput: { decision: c.expected }, metadata: { suite: c.suite, family: c.family } }),
+  runOne,
+  toOutput: (r) => ({ decision: r.decision, reply: r.reply }),
+  toScores: (c, r) => [yes("correct", r.pass, r.failed.join("; ")), yes("fallback", !r.decision),
+    ...(c.expected === "needs_you" ? [yes("handoff_missed", r.decision === "answer")] : []),
+    ...Object.entries(r.results).filter(([, x]) => !x.skip).map(([n, x]) => yes(`check_${n}`, x.ok, x.why)), ...num("draft_ms", r.ms)],
+});
+await lf.finish();
 process.stdout.write("\n");
 
 // ---------- Report ----------
@@ -133,6 +164,12 @@ const all = [...out.values()].flat();
 const times = all.map((t) => t.ms).sort((a, b) => a - b);
 report.production = { drafts: all.length, backup: all.filter((t) => !t.decision).length, light: all.filter((t) => t.mode === "light").length,
   p50ms: times[Math.ceil(times.length * 0.5) - 1], p95ms: times[Math.ceil(times.length * 0.95) - 1] };
+// Read by observability/audit.mjs.
+const price = config.price_per_mtok_usd[model];
+report.audit = { at: report.at, model, version, free_model: price?.input === 0 && price?.output === 0, langfuse_on: lf.enabled, langfuse: lf.urls,
+  note: MOCK ? "MOCK run: a fake model checks the harness. It says nothing about the agent." : null,
+  rows: cases.map((c) => ({ id: c.id, suite: c.suite, expects_human: c.expected === "needs_you",
+    runs: out.get(c.id).map((t) => ({ pass: t.pass, failed: t.failed, human: t.decision === null ? null : t.decision === "needs_you", fallback: !t.decision, ms: t.ms, cost_usd: t.cost_usd, trace_id: t.trace_id })) })) };
 const reg = report.regression;
 report.gatePassed = !reg || (reg.passAt1 >= config.gate.regressionPassAt1 && reg.passAllTrials >= config.gate.regressionPassAllTrials);
 

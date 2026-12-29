@@ -48,6 +48,7 @@ data/                   demo store data
 docs/                   blueprint, merchant flow diagrams, build note (HTML + JSON)
 tests/                  unit tests
 evals/                  eval cases, graders, runner
+observability/          Langfuse link, audit (Go, Fix or Stop) and its limits
 ```
 
 ## Data
@@ -66,9 +67,9 @@ npx netlify-cli dev
 ```
 Set `ANTHROPIC_API_KEY` (and optionally `ACCESS_CODES`, `MODEL`) in your environment. Without a key the app falls back to the sample drafts in `data/tickets.json`.
 ```bash
-node --test tests/*.test.js
+node --test tests/*.test.js tests/*.test.mjs
 ```
-56 tests, no network needed (Claude is faked).
+70 tests, no network needed (Claude & Langfuse are faked). For the Langfuse tests, run `npm ci --prefix observability` first.
 
 ## Evals
 The unit tests check the code. The evals check the agent: every case goes through the same Netlify function as production, 3 times, and code graders check each draft.
@@ -84,6 +85,23 @@ npm run evals:mock                        # no key, no cost: checks the harness 
 - **Gate** (`evals/config.json`): the regression suite must reach pass@1 90% and pass^3 85%, or the run exits with an error. The capability suite is reported, never blocking.
 - **CI** (`.github/workflows/ci.yml`): unit tests and the mock run on every push; real evals on pull requests when the `ANTHROPIC_API_KEY_EVALS` secret is set. The report goes to the job summary and as an artifact.
 - **Store date**: the demo data is dated mid-November 2026, so `data/store.json` pins the store's "today" (`DEMO_TODAY` overrides it). Without it, 30-day returns drift as the real calendar moves.
+
+## Observability & audit
+Every request has 1 `trace_id`, in the answer and in the log line, also when it fails.
+
+With the `LANGFUSE_PUBLIC_KEY` & `LANGFUSE_SECRET_KEY` secrets, each eval run is also sent to [Langfuse](https://langfuse.com):
+
+| Piece | What it does | Status |
+|---|---|---|
+| Traces | 1 trace per run: each model call, each lookup. Emails & phone numbers hidden before sending | first real send checked on 29 December 2026, with test answers |
+| Evaluation | The 24 cases as a dataset, 1 experiment per trial, each code check as a score | same |
+| Metrics | `observability/dashboard.mjs` creates a dashboard: runs correct, handoffs missed, fallback, latency | same |
+| Audit | `observability/audit.mjs` turns a run into 1 page with a verdict: Go, Fix or Stop. Limits in `observability/criteria.json` | runs locally · limits not signed yet |
+
+A handoff missed means the ticket was the owner's decision and the agent answered as if it could decide. It is the critical error. Past any Stop limit, the GitHub run turns red.
+Without the secrets nothing is sent and the evals run as before. The live site sends nothing to Langfuse.
+
+To check the keys: Actions, "Langfuse check", Run workflow (or the label `langfuse-check` on a pull request). No model, no cost.
 
 ## Known limits
 - Nothing is sent to customers and nothing is stored on a server by default.
