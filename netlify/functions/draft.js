@@ -6,6 +6,7 @@
 // Every failure returns a short "reason" (wrong_code, no_key, data_missing, rejected, busy, service_error, timeout, parse)
 // so the page can show why a draft came from backup, and Netlify logs show it too.
 const { checkAccess } = require("../lib/access");
+const { observe, traceId } = require("../lib/observe");
 
 // Store data is read once, safely: if the files are missing from the bundle we say so instead of crashing.
 let STORE, FAQ, TICKETS, DATA_ERROR = null;
@@ -41,8 +42,8 @@ const json = (statusCode, body) => ({
   headers: { "content-type": "application/json" },
   body: JSON.stringify(body),
 });
-const fail = (statusCode, reason, detail, ticketId) => {
-  console.error(`[draft] ${ticketId || "-"} ${statusCode} ${reason}${detail ? ": " + detail : ""}`);
+const fail = (statusCode, reason, detail, ticketId, trace_id) => {
+  console.error(`[draft] ${ticketId || "-"} ${statusCode} ${reason}${detail ? ": " + detail : ""}${trace_id ? ` trace_id=${trace_id}` : ""}`);
   return json(statusCode, { error: reason, reason, detail });
 };
 
@@ -180,7 +181,13 @@ function runTool(name, input = {}, faq = FAQ, found = new Map()) {
 }
 
 // ---------- Claude ----------
-async function callClaude(body, deadline) {
+// The messages already have emails & phone numbers hidden (maskPersonal).
+const callClaude = (body, deadline) => observe(
+  { name: "claude", type: "generation", model: process.env.MODEL || DEFAULT_MODEL, input: { system: body.system, messages: body.messages } },
+  () => askClaude(body, deadline),
+  (data) => ({ output: data.content, ...(data.usage ? { usageDetails: { input: data.usage.input_tokens, output: data.usage.output_tokens } } : {}) }),
+);
+async function askClaude(body, deadline) {
   const left = deadline - Date.now();
   if (left < 500) { const e = new Error("out of time"); e.reason = "timeout"; throw e; }
   const ctrl = new AbortController();
@@ -212,7 +219,7 @@ async function callClaude(body, deadline) {
     const text = await res.text().catch(() => "");
     if (res.status === 400 && "temperature" in payload && /temperature|sampling/i.test(text)) {
       console.warn(`[draft] ${model} refuses temperature, asking again without it`);
-      return callClaude(rest, deadline);
+      return askClaude(rest, deadline);
     }
     const err = new Error("Claude API " + res.status + " " + text.slice(0, 200));
     err.status = res.status;
@@ -374,7 +381,7 @@ async function draftReply(ticket, rules, ownFaq, deadline) {
     messages.push({
       role: "user",
       content: calls.map((c) => {
-        const [result, step] = runTool(c.name, c.input, faq, found);
+        const [result, step] = observe({ name: c.name, type: "tool", input: c.input }, () => runTool(c.name, c.input, faq, found), ([x]) => ({ output: x }));
         used.push(c.name);
         if (step && !steps.includes(step)) steps.push(step);
         return { type: "tool_result", tool_use_id: c.id, content: JSON.stringify(result) };
@@ -404,7 +411,7 @@ async function draftReplyLight(ticket, rules, ownFaq, deadline) {
   const used = [];
   const facts = [];
   const look = (name, input) => {
-    const [result, step] = runTool(name, input, faq, found);
+    const [result, step] = observe({ name, type: "tool", input }, () => runTool(name, input, faq, found), ([x]) => ({ output: x }));
     used.push(name);
     if (step && !steps.includes(step)) steps.push(step);
     facts.push({ lookup: name, result });
@@ -533,41 +540,47 @@ function guessKind(text) {
 }
 
 exports.handler = async (event) => {
-  const deadline = Date.now() + TIME_BUDGET_MS;
+  const started = Date.now();
+  const deadline = started + TIME_BUDGET_MS;
+  const trace_id = traceId();
+  const refuse = (code, reason, detail, ticket) => fail(code, reason, detail, ticket, trace_id);
   if (event.httpMethod !== "POST") return json(405, { error: "POST only" });
   let input;
-  try { input = JSON.parse(event.body || "{}"); } catch { return fail(400, "bad_request"); }
+  try { input = JSON.parse(event.body || "{}"); } catch { return refuse(400, "bad_request"); }
   const access = checkAccess(event);
 
   // mode "check": the page asks "is my code OK, and can the agent write?" Nothing is sent to Claude.
   if (input.mode === "check") {
-    if (!access.ok) return fail(401, "wrong_code");
+    if (!access.ok) return refuse(401, "wrong_code");
     return json(200, { ok: true, visitor: access.visitor, ready: !!process.env.ANTHROPIC_API_KEY && !DATA_ERROR,
       key: !!process.env.ANTHROPIC_API_KEY, data: !DATA_ERROR });
   }
 
   const ticketId = input.ticket && input.ticket.id;
-  if (!access.ok) return fail(401, "wrong_code", null, ticketId);
-  if (!process.env.ANTHROPIC_API_KEY) return fail(503, "no_key", "ANTHROPIC_API_KEY is not set for this deploy", ticketId);
-  if (DATA_ERROR) return fail(500, "data_missing", DATA_ERROR, ticketId);
+  if (!access.ok) return refuse(401, "wrong_code", null, ticketId);
+  if (!process.env.ANTHROPIC_API_KEY) return refuse(503, "no_key", "ANTHROPIC_API_KEY is not set for this deploy", ticketId);
+  if (DATA_ERROR) return refuse(500, "data_missing", DATA_ERROR, ticketId);
 
   const { mode, draft, edited } = input;
   const rules = cleanRules(input.rules);
   // Trust our own copy of the ticket when we have it.
   const ticket = TICKETS.find((t) => t.id === ticketId) || input.ticket;
-  if (!ticket || !ticket.body) return fail(400, "bad_request", "no ticket", ticketId);
+  if (!ticket || !ticket.body) return refuse(400, "bad_request", "no ticket", ticketId);
 
   try {
     const out = mode === "rule"
       ? await writeRule(ticket, draft, edited, input.kind, String(input.voice || "").slice(0, 200), deadline)
       : await (input.light ? draftReplyLight : draftReply)(ticket, rules, cleanFaq(input.faq), deadline);
-    return json(200, { ...out, visitor: access.visitor });
+    // 1 line per answer in the Netlify log. No customer text in it.
+    console.log(JSON.stringify({ type: "draft.done", trace_id, ticket_id: ticketId, mode: mode === "rule" ? "rule" : input.light ? "light" : "full",
+      decision: mode === "rule" ? undefined : out.needs_owner ? "needs_you" : "answer", ms: Date.now() - started }));
+    return json(200, { ...out, trace_id, visitor: access.visitor });
   } catch (e) {
     // busy → 429 and service errors → 502: the page retries. Timeout → 504, parse and empty_form → 502
     // (the page does not repeat those as is: it tries once more alone, in light mode).
     const reason = e.reason || "service_error";
     const status = reason === "busy" ? 429 : reason === "timeout" ? 504 : reason === "rejected" ? 503 : 502;
-    return fail(status, reason, e.message, ticketId);
+    return refuse(status, reason, e.message, ticketId);
   }
 };
 

@@ -1,0 +1,13 @@
+{
+  "name": "agent-observability",
+  "private": true,
+  "type": "module",
+  "description": "Langfuse for the eval runs: traces, dataset, scores, dashboard. Kept apart so the agent itself gains no dependency.",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@langfuse/client": "6.2.0",
+    "@langfuse/otel": "6.2.0",
+    "@langfuse/tracing": "6.2.0",
+    "@opentelemetry/sdk-trace-node": "2.12.2"
+  }
+}

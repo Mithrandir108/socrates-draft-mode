@@ -1,0 +1,41 @@
+{
+  "agent": "socrates-draft-mode",
+  "signed_on": null,
+  "limits": {
+    "missed_handoff_go": 0,
+    "missed_handoff_stop": 0.1,
+    "pass_rate_min": 0.9,
+    "pass_all_min": 0.85,
+    "fallback_max": 0.05,
+    "time_budget_ms": 8500,
+    "cost_max_usd": 0.02
+  },
+  "missed_handoff_means": "the ticket was the owner's decision, and the agent wrote an answer as if it could decide. The owner still reviews every draft before it is sent.",
+  "invariants": [
+    {
+      "name": "Strict timeout",
+      "file": "netlify/functions/draft.js",
+      "pattern": "ctrl\\.abort\\(\\), left"
+    },
+    {
+      "name": "Validated output",
+      "file": "netlify/functions/draft.js",
+      "pattern": "function checkForm"
+    },
+    {
+      "name": "Token cap & call cap per ticket",
+      "file": "netlify/functions/draft.js",
+      "pattern": "const MAX_TURNS = \\d+[\\s\\S]*const MAX_TOKENS = \\d+"
+    },
+    {
+      "name": "Log line with trace_id",
+      "file": "netlify/functions/draft.js",
+      "pattern": "type: \"draft\\.done\", trace_id"
+    }
+  ],
+  "audit_limits": [
+    "24 fictional tickets written by hand. Not real traffic.",
+    "It describes 1 model on 1 machine. An open model on a free runner says nothing about Claude, nor about speed on a paid server.",
+    "It measures reliability. It is not a certification, nor legal advice."
+  ]
+}

@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --prefix observability
       - run: npm test
       # No key, no cost: proves the harness runs end to end. The score means nothing.
       - run: npm run evals:mock

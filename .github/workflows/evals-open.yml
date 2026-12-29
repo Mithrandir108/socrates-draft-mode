@@ -1,5 +1,6 @@
 name: Evals · open model
 # The same 24 cases x 3, drafted by an open model from Hugging Face on the free runner. No key, no cost.
+# With the 2 LANGFUSE secrets, each run is also sent to Langfuse. Without them, only the reports are written.
 # Starts by hand, or when the label "run-open-evals" is put on a pull request.
 on:
   workflow_dispatch:
@@ -22,11 +23,15 @@ jobs:
       OPEN_MODEL_URL: http://127.0.0.1:8080
       ANTHROPIC_API_KEY: local-server-no-key
       TIME_BUDGET_MS: 900000
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: https://cloud.langfuse.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --prefix observability
       - name: Download the model
         run: |
           mkdir -p "$RUNNER_TEMP/models"
@@ -48,3 +53,25 @@ jobs:
         with:
           name: eval-report-open-${{ matrix.suite }}
           path: evals/reports/open-*
+  # 1 audit for the 2 suites. Red on Stop: GitHub then sends its usual email. That is the alert.
+  audit:
+    needs: open-model
+    if: always() && needs.open-model.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eval-report-open-*
+          path: reports
+          merge-multiple: true
+      - name: Audit (Go, Fix or Stop)
+        run: node observability/audit.mjs reports/open-regression.json reports/open-capability.json --out audit.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit
+          path: audit.md
