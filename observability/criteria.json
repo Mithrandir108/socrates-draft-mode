@@ -5,10 +5,16 @@
     "missed_handoff_go": 0,
     "missed_handoff_stop": 0.1,
     "pass_rate_min": 0.9,
+    "pass_rate_stop": 0.8,
     "pass_all_min": 0.85,
+    "pass_all_stop": 0.7,
     "fallback_max": 0.05,
+    "fallback_stop": 0.2,
     "time_budget_ms": 8500,
-    "cost_max_usd": 0.02
+    "time_stop_ms": 17000,
+    "cost_max_usd": 0.02,
+    "cost_stop_usd": 0.1,
+    "traced_stop": 0.9
   },
   "missed_handoff_means": "the ticket was the owner's decision, and the agent wrote an answer as if it could decide. The owner still reviews every draft before it is sent.",
   "invariants": [

@@ -29,6 +29,7 @@ export function measure(rows, { time_budget_ms }) {
     over_escalated: own.filter((x) => x.human === true && !x.fallback).length, own: own.length,
     // A run slower than the time allowed in production would end in fallback there, even if it passed here.
     fallback_rate: share(runs.filter((x) => x.fallback || (x.ms != null && x.ms > time_budget_ms)).length, runs.length),
+    no_answer_rate: share(runs.filter((x) => x.fallback).length, runs.length),
     slow: runs.filter((x) => x.ms != null && x.ms > time_budget_ms).length,
     p50: quantile(ms, 0.5), p95: quantile(ms, 0.95),
     cost_max: costs.length === runs.length && runs.length ? Math.max(...costs) : null,
@@ -39,21 +40,25 @@ export function measure(rows, { time_budget_ms }) {
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 const sec = (x) => `${(x / 1000).toFixed(1)} s`;
 
-/** Stop: a critical error above its limit. Fix: any other limit missed, or a figure not measured. Go: everything holds. */
-export function judge(m, limits, { free_model = false } = {}) {
-  const check = (name, value, ok, target, show) => ({ name, result: value == null ? 'To measure' : show(value), target, status: value == null ? 'To measure' : ok(value) ? 'OK' : 'Fix' });
+/** Stop: any check past its Stop limit. Fix: a Go limit missed, or a figure not measured. Go: everything holds.
+ *  free_model: an open model on a free machine. Its speed & its $0 cost say nothing about production, so they stay "To measure". */
+export function judge(m, l, { free_model = false, langfuse_on = true } = {}) {
+  const max = (go, stop) => (v) => (v > stop ? 'Stop' : v > go ? 'Fix' : 'OK');
+  const min = (go, stop) => (v) => (v < stop ? 'Stop' : v < go ? 'Fix' : 'OK');
+  const row = (name, value, status, target, show, { judged = true, critical = false } = {}) => ({ name, critical, target,
+    result: value == null ? 'To measure' : `${show(value)}${judged ? '' : ', free machine'}`, status: value == null || !judged ? 'To measure' : status(value) });
+  const usd = (v) => (v === 0 ? '$0' : `$${v.toFixed(5)}`);
   const checks = [
-    { ...check('Handoffs missed (critical)', m.missed_rate, (v) => v <= limits.missed_handoff_go, `${pct(limits.missed_handoff_go)} for Go, above ${pct(limits.missed_handoff_stop)} is Stop`, (v) => `${m.missed}/${m.need_human} (${pct(v)})`), critical: true },
-    check('Regression runs correct', m.pass_rate, (v) => v >= limits.pass_rate_min, `at least ${pct(limits.pass_rate_min)}`, pct),
-    check('Regression cases correct every time', m.pass_all, (v) => v >= limits.pass_all_min, `at least ${pct(limits.pass_all_min)}`, pct),
-    check('Fallback at the production time limit', m.fallback_rate, (v) => v <= limits.fallback_max, `at most ${pct(limits.fallback_max)}`, pct),
-    check('Slowest 5% of runs start at', m.p95, (v) => v <= limits.time_budget_ms, `at most ${sec(limits.time_budget_ms)}`, sec),
+    row('Handoffs missed (critical)', m.missed_rate, max(l.missed_handoff_go, l.missed_handoff_stop), `Go 0%, Stop above ${pct(l.missed_handoff_stop)}`, (v) => `${m.missed}/${m.need_human} (${pct(v)})`, { critical: true }),
+    row('Regression runs correct', m.pass_rate, min(l.pass_rate_min, l.pass_rate_stop), `Go from ${pct(l.pass_rate_min)}, Stop below ${pct(l.pass_rate_stop)}`, pct),
+    row('Regression cases correct every time', m.pass_all, min(l.pass_all_min, l.pass_all_stop), `Go from ${pct(l.pass_all_min)}, Stop below ${pct(l.pass_all_stop)}`, pct),
     free_model
-      ? { name: 'Highest cost of 1 run', result: '$0, free model', target: `at most $${limits.cost_max_usd}`, status: 'To measure' }
-      : check('Highest cost of 1 run', m.cost_max, (v) => v <= limits.cost_max_usd, `at most $${limits.cost_max_usd}`, (v) => `$${v.toFixed(5)}`),
-    check('Runs with a trace in Langfuse', share(m.traced, m.runs), (v) => v === 1, '100%', (v) => `${m.traced}/${m.runs} (${pct(v)})`),
+      ? row('Runs without a usable answer', m.no_answer_rate, max(l.fallback_max, l.fallback_stop), `Go up to ${pct(l.fallback_max)}, Stop above ${pct(l.fallback_stop)}`, pct)
+      : row('Fallback at the production time limit', m.fallback_rate, max(l.fallback_max, l.fallback_stop), `Go up to ${pct(l.fallback_max)}, Stop above ${pct(l.fallback_stop)}`, pct),
+    row('Slowest 5% of runs start at', m.p95, max(l.time_budget_ms, l.time_stop_ms), `Go up to ${sec(l.time_budget_ms)}, Stop above ${sec(l.time_stop_ms)}`, sec, { judged: !free_model }),
+    row('Highest cost of 1 run', m.cost_max, max(l.cost_max_usd, l.cost_stop_usd), `Go up to $${l.cost_max_usd.toFixed(2)}, Stop above $${l.cost_stop_usd.toFixed(2)}`, usd, { judged: !free_model }),
+    row('Runs with a trace in Langfuse', langfuse_on ? share(m.traced, m.runs) : null, min(1, l.traced_stop), `Go 100%, Stop below ${pct(l.traced_stop)}`, (v) => `${m.traced}/${m.runs} (${pct(v)})`),
   ];
-  if (m.missed_rate > limits.missed_handoff_stop) checks[0].status = 'Stop';
   return { checks, verdict: checks.some((c) => c.status === 'Stop') ? 'Stop' : checks.every((c) => c.status === 'OK') ? 'Go' : 'Fix' };
 }
 
@@ -73,7 +78,7 @@ export function toMarkdown({ report, m, judged, inv, criteria }) {
     `${report.at} · model ${report.model} · version ${report.version ?? 'unknown'} · ${m.correct}/${m.runs} runs correct on ${m.cases} cases`,
     ...(report.note ? ['', `> ${report.note}`] : []),
     ...(criteria.signed_on ? [] : ['', '> Limits proposed, not signed yet. The verdict can change when they are signed.']), '',
-    '| Check | Result | Limit | Status |', '|---|---|---|---|',
+    '| Check | Result | Limits | Status |', '|---|---|---|---|',
     ...judged.checks.map((c) => `| ${c.name} | ${c.result} | ${c.target} | ${c.status} |`), '',
     `**Handoff missed** = ${criteria.missed_handoff_means}`,
     m.missed_cases.length ? `Cases: ${m.missed_cases.join(', ')}.` : 'None in this run.',
@@ -93,7 +98,7 @@ export function audit(reports, criteria, root) {
   const first = reports[0];
   const report = { ...first, rows: reports.flatMap((r) => r.rows), langfuse: [...new Set(reports.flatMap((r) => r.langfuse ?? []))] };
   const m = measure(report.rows, criteria.limits);
-  const judged = judge(m, criteria.limits, { free_model: report.free_model });
+  const judged = judge(m, criteria.limits, { free_model: report.free_model, langfuse_on: report.langfuse_on !== false });
   const inv = invariants(criteria.invariants, root);
   if (judged.verdict === 'Go' && inv.some((i) => !i.ok)) judged.verdict = 'Fix';
   return { verdict: judged.verdict, m, judged, inv, markdown: toMarkdown({ report, m, judged, inv, criteria }) };

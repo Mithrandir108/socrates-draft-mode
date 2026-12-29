@@ -72,7 +72,7 @@ test('Langfuse refuses the key: the evals still finish, untraced', { skip: !inst
 const run = (x = {}) => ({ pass: true, failed: [], human: false, fallback: false, ms: 1000, cost_usd: 0.001, trace_id: 'a'.repeat(32), ...x });
 const rowsOf = (n, bad = 0) => [
   { id: 'own', suite: 'regression', expects_human: false, runs: [run(), run(), run()] },
-  { id: 'need', suite: 'regression', expects_human: true, runs: Array.from({ length: n }, (_, i) => run(i < bad ? { pass: false, human: false } : { human: true })) }];
+  { id: 'need', suite: 'capability', expects_human: true, runs: Array.from({ length: n }, (_, i) => run(i < bad ? { pass: false, human: false } : { human: true })) }];
 const verdict = (rows, o) => judge(measure(rows, L), L, o).verdict;
 
 test('audit: Go when every limit holds', () => assert.equal(verdict(rowsOf(20)), 'Go'));
@@ -84,6 +84,19 @@ test('audit: a run over the time limit counts as fallback', () => {
 test('audit: an unknown cost, or a free model, is never a Go', () => {
   const rows = rowsOf(20); rows[0].runs[0].cost_usd = null;
   assert.equal(verdict(rows), 'Fix'); assert.equal(verdict(rowsOf(20), { free_model: true }), 'Fix');
+});
+test('audit: each Stop limit stops, just past it', () => {
+  const m = { ...measure(rowsOf(20), L) }; const v = (x, o) => judge({ ...m, ...x }, L, o).verdict;
+  assert.equal(v({}), 'Go');
+  for (const [k, stop, d] of [['pass_rate', L.pass_rate_stop, -1], ['pass_all', L.pass_all_stop, -1], ['fallback_rate', L.fallback_stop, 1], ['p95', L.time_stop_ms, 1], ['cost_max', L.cost_stop_usd, 1]]) {
+    assert.equal(v({ [k]: stop }), 'Fix', `${k} at the limit`); assert.equal(v({ [k]: stop + d * 0.001 }), 'Stop', `${k} past the limit`);
+  }
+  assert.equal(v({ traced: m.runs - 1 }), 'Fix'); assert.equal(v({ traced: 0 }), 'Stop');
+});
+test('audit: a slow free machine or no Langfuse keys is never a Stop, nor a Go', () => {
+  const m = { ...measure(rowsOf(20), L), p95: 300000, fallback_rate: 1, cost_max: 0 };
+  assert.equal(judge(m, L, { free_model: true }).verdict, 'Fix'); assert.equal(judge(m, L).verdict, 'Stop');
+  assert.equal(judge({ ...measure(rowsOf(20), L), traced: 0 }, L, { langfuse_on: false }).verdict, 'Fix');
 });
 test('audit: the production invariants are in the code', () => {
   const inv = invariants(criteria.invariants, new URL('..', import.meta.url).pathname);

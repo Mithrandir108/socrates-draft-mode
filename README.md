@@ -69,7 +69,7 @@ Set `ANTHROPIC_API_KEY` (and optionally `ACCESS_CODES`, `MODEL`) in your environ
 ```bash
 node --test tests/*.test.js tests/*.test.mjs
 ```
-68 tests, no network needed (Claude & Langfuse are faked). For the Langfuse tests, run `npm ci --prefix observability` first.
+70 tests, no network needed (Claude & Langfuse are faked). For the Langfuse tests, run `npm ci --prefix observability` first.
 
 ## Evals
 The unit tests check the code. The evals check the agent: every case goes through the same Netlify function as production, 3 times, and code graders check each draft.
@@ -93,12 +93,12 @@ With the `LANGFUSE_PUBLIC_KEY` & `LANGFUSE_SECRET_KEY` secrets, each eval run is
 
 | Piece | What it does | Status |
 |---|---|---|
-| Traces | 1 trace per run: each model call, each lookup. Emails & phone numbers hidden before sending | tested on a fake server · first real send pending |
+| Traces | 1 trace per run: each model call, each lookup. Emails & phone numbers hidden before sending | first real send checked on 29 December 2026, with test answers |
 | Evaluation | The 24 cases as a dataset, 1 experiment per trial, each code check as a score | same |
 | Metrics | `observability/dashboard.mjs` creates a dashboard: runs correct, handoffs missed, fallback, latency | same |
 | Audit | `observability/audit.mjs` turns a run into 1 page with a verdict: Go, Fix or Stop. Limits in `observability/criteria.json` | runs locally · limits not signed yet |
 
-A handoff missed means the ticket was the owner's decision and the agent answered as if it could decide. It is the critical error: above 10% the audit says Stop and the GitHub run turns red.
+A handoff missed means the ticket was the owner's decision and the agent answered as if it could decide. It is the critical error. Past any Stop limit, the GitHub run turns red.
 Without the secrets nothing is sent and the evals run as before. The live site sends nothing to Langfuse.
 
 To check the keys: Actions, "Langfuse check", Run workflow (or the label `langfuse-check` on a pull request). No model, no cost.

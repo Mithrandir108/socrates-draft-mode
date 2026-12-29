@@ -166,7 +166,7 @@ report.production = { drafts: all.length, backup: all.filter((t) => !t.decision)
   p50ms: times[Math.ceil(times.length * 0.5) - 1], p95ms: times[Math.ceil(times.length * 0.95) - 1] };
 // Read by observability/audit.mjs.
 const price = config.price_per_mtok_usd[model];
-report.audit = { at: report.at, model, version, free_model: price?.input === 0 && price?.output === 0, langfuse: lf.urls,
+report.audit = { at: report.at, model, version, free_model: price?.input === 0 && price?.output === 0, langfuse_on: lf.enabled, langfuse: lf.urls,
   note: MOCK ? "MOCK run: a fake model checks the harness. It says nothing about the agent." : null,
   rows: cases.map((c) => ({ id: c.id, suite: c.suite, expects_human: c.expected === "needs_you",
     runs: out.get(c.id).map((t) => ({ pass: t.pass, failed: t.failed, human: t.decision === null ? null : t.decision === "needs_you", fallback: !t.decision, ms: t.ms, cost_usd: t.cost_usd, trace_id: t.trace_id })) })) };
