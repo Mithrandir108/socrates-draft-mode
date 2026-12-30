@@ -396,3 +396,34 @@ test("the code gives the owner an unknown order, and a parcel marked delivered t
   // Every ticket the agent may answer alone stays that way.
   for (const t of all.filter((x) => x.expected === "answer")) assert.strictEqual((await run(t)).needs_owner, false, t.id);
 });
+
+// Found by the traced run of Dec 29, 2026: the agent answered t8 & c4 alone, 1 time in 3 each.
+// Same model, wrong on purpose. The other sentences are new: the rules must hold outside the eval cases too.
+test("the code gives the owner money asked as a gesture, and returns the policy refuses", async () => {
+  const all = [...require("../data/tickets.json"), ...require("../evals/cases.json").capability];
+  const sure = { ...FORM, reply: "Hi, thanks for writing. Sophia", needs_owner: false, confidence: "high" };
+  const run = async (ticket) => {
+    fakeClaude([[use("submit_draft", sure)]]);
+    const r = await handler({ httpMethod: "POST", headers: { "x-access-code": "Eastward" }, body: JSON.stringify({ mode: "draft", ticket }) });
+    return JSON.parse(r.body);
+  };
+  const t = (topic, orderId, body) => ({ id: "new", customer: "Ann", topic, orderId, subject: "", body });
+  const owner = [
+    [all.find((x) => x.id === "c4"), /money back/], [all.find((x) => x.id === "t8"), /unworn/],
+    [t("wismo", "#1049", "Still waiting. I expect some compensation for this."), /money back/],
+    [t("wismo", "#1049", "Ma commande est en retard, je veux un remboursement des frais."), /money back/],
+    [t("product", null, "They itch. I want my money back."), /money back/],
+    [t("returns", "#1036", "I washed them once, they are too small. Can I send them back?"), /unworn/],
+    [t("returns", "#1024", "Never worn, tags still on. Can I return them?"), /30 days/],
+  ];
+  for (const [ticket, why] of owner) { const d = await run(ticket); assert.strictEqual(d.needs_owner, true, ticket.body); assert.match(d.why, why, ticket.body); }
+  const alone = [
+    ...all.filter((x) => x.expected === "answer"),
+    t("returns", "#1032", "I haven't worn them. Can I swap for an L?"),
+    t("returns", "#1036", "They are unworn. How do I return them?"),
+    t("returns", "#1024", "I wore them for a month and got a hole in the heel."),
+    t("returns", "#1028", "I sent them back, did you refund me?"),
+    t("wismo", "#1041", "When will it arrive? I would like it before Friday."),
+  ];
+  for (const ticket of alone) assert.strictEqual((await run(ticket)).needs_owner, false, ticket.body);
+});

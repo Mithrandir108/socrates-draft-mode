@@ -69,7 +69,7 @@ Set `ANTHROPIC_API_KEY` (and optionally `ACCESS_CODES`, `MODEL`) in your environ
 ```bash
 node --test tests/*.test.js tests/*.test.mjs
 ```
-70 tests, no network needed (Claude & Langfuse are faked). For the Langfuse tests, run `npm ci --prefix observability` first.
+72 tests, no network needed (Claude & Langfuse are faked). For the Langfuse tests, run `npm ci --prefix observability` first.
 
 ## Evals
 The unit tests check the code. The evals check the agent: every case goes through the same Netlify function as production, 3 times, and code graders check each draft.
